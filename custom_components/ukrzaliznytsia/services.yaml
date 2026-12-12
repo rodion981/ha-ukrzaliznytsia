@@ -1,0 +1,125 @@
+get_departures:
+  fields:
+    device_id:
+      selector:
+        device:
+          integration: ukrzaliznytsia
+    profile_id:
+      selector:
+        text:
+    direction:
+      default: forward
+      selector:
+        select:
+          options: [forward, reverse]
+          translation_key: direction
+    date:
+      selector:
+        date:
+    from_time:
+      selector:
+        time:
+    to_time:
+      selector:
+        time:
+    mode:
+      default: all
+      selector:
+        select:
+          options: [all, first, last]
+          translation_key: mode
+    limit:
+      default: 10
+      selector:
+        number:
+          min: 1
+          max: 50
+          mode: box
+find_journeys:
+  fields:
+    device_id:
+      selector:
+        device:
+          integration: ukrzaliznytsia
+    profile_id:
+      selector:
+        text:
+    direction:
+      default: forward
+      selector:
+        select:
+          options: [forward, reverse]
+          translation_key: direction
+    date:
+      selector:
+        date:
+    from_time:
+      selector:
+        time:
+    to_time:
+      selector:
+        time:
+    arrive_by:
+      selector:
+        time:
+    arrive_by_datetime:
+      selector:
+        text:
+    sort:
+      default: departure
+      selector:
+        select:
+          options: [departure, arrival, duration]
+          translation_key: sort
+    walk_minutes:
+      selector:
+        number:
+          min: 0
+          max: 180
+          mode: box
+    alternative_to:
+      selector:
+        text:
+    limit:
+      default: 10
+      selector:
+        number:
+          min: 1
+          max: 50
+          mode: box
+get_schedule_changes:
+  fields:
+    device_id:
+      selector:
+        device:
+          integration: ukrzaliznytsia
+    profile_id:
+      selector:
+        text:
+    direction:
+      selector:
+        select:
+          options: [forward, reverse]
+          translation_key: direction
+    cursor:
+      default: 0
+      selector:
+        number:
+          min: 0
+          mode: box
+    since:
+      selector:
+        text:
+    types:
+      selector:
+        select:
+          options: [added, removed, departure_changed, arrival_changed, stops_changed, calendar_changed, first_changed, last_changed, frequency_changed, gap_changed, window_access_changed]
+          multiple: true
+          translation_key: category
+    limit:
+      default: 50
+      selector:
+        number:
+          min: 1
+          max: 100
+          mode: box

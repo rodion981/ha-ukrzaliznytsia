@@ -1,0 +1,58 @@
+name: Validate integration
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    name: Tests and static checks (HA ${{ matrix.home-assistant }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        home-assistant: ["2026.12.0", "2026.12.2"]
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7.1.0
+        with:
+          python-version: "3.14"
+          cache: pip
+          cache-dependency-path: requirements-dev.txt
+      - name: Install dependencies
+        env:
+          HA_VERSION: ${{ matrix.home-assistant }}
+        run: |
+          sed '/^homeassistant==/d' requirements-dev.txt > "${RUNNER_TEMP}/requirements-dev.txt"
+          python -m pip install -r "${RUNNER_TEMP}/requirements-dev.txt" "homeassistant==${HA_VERSION}"
+      - run: python -m pytest -q
+      - run: python -m ruff check custom_components scripts tests
+      - run: python -m ruff format --check custom_components scripts tests
+      - run: python -m compileall -q custom_components scripts tests
+
+  hassfest:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: home-assistant/actions/hassfest@9e9565e68f5a70d874202871f4c4064d23814235
+
+  hacs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: hacs/action@1ebf01c408f29afcb6406bd431bc98fd8cbb15aa
+        with:
+          category: integration
+          comment: "false"

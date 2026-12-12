@@ -1,0 +1,307 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Пошук станцій",
+        "data": {
+          "origin_search": "Пошук станції відправлення",
+          "destination_search": "Пошук станції прибуття"
+        },
+        "description": "Введіть до п’яти назв через кому в кожному полі."
+      },
+      "stations": {
+        "title": "Вибір станцій",
+        "data": {
+          "origins": "Станції відправлення",
+          "destinations": "Станції прибуття"
+        }
+      },
+      "settings": {
+        "title": "Налаштування профілю",
+        "data": {
+          "name": "Назва профілю",
+          "walk_minutes": "Дорога до станції (хвилин)",
+          "buffer_minutes": "Запас часу (хвилин)",
+          "reverse": "Увімкнути зворотний напрямок",
+          "horizon": "Горизонт розкладу (днів)",
+          "interval_minutes": "Інтервал оновлення (хвилин)",
+          "from_time": "Початок вікна (ГГ:ХХ, необов'язково)",
+          "to_time": "Кінець вікна (ГГ:ХХ, необов'язково)",
+          "categories": "Категорії змін"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Не вдалося завантажити результати пошуку станцій.",
+      "no_stations": "Виберіть хоча б одну станцію для кожної сторони.",
+      "overlapping_stations": "Групи станцій відправлення та прибуття перетинаються.",
+      "invalid_settings": "Вкажіть назву та коректний місцевий час у форматі ГГ:ХХ."
+    }
+  },
+  "options": {
+    "step": {
+      "stations": {
+        "title": "Вибір станцій",
+        "data": {
+          "origins": "Станції відправлення",
+          "destinations": "Станції прибуття"
+        }
+      },
+      "settings": {
+        "title": "Налаштування профілю",
+        "data": {
+          "name": "Назва профілю",
+          "walk_minutes": "Дорога до станції (хвилин)",
+          "buffer_minutes": "Запас часу (хвилин)",
+          "reverse": "Увімкнути зворотний напрямок",
+          "horizon": "Горизонт розкладу (днів)",
+          "interval_minutes": "Інтервал оновлення (хвилин)",
+          "from_time": "Початок вікна (ГГ:ХХ, необов'язково)",
+          "to_time": "Кінець вікна (ГГ:ХХ, необов'язково)",
+          "categories": "Категорії змін"
+        }
+      },
+      "station_search": {
+        "title": "Пошук станцій",
+        "description": "Знайдіть станції для редагування. Поточний вибір залишиться доступним. Введіть до п’яти назв через кому в кожному полі.",
+        "data": {
+          "origin_search": "Пошук станції відправлення",
+          "destination_search": "Пошук станції прибуття"
+        }
+      },
+      "init": {
+        "title": "Налаштування профілю",
+        "menu_options": {
+          "preferences": "Змінити параметри",
+          "station_search": "Змінити станції"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Не вдалося завантажити результати пошуку станцій.",
+      "no_stations": "Виберіть хоча б одну станцію для кожної сторони.",
+      "overlapping_stations": "Групи станцій відправлення та прибуття перетинаються.",
+      "invalid_settings": "Вкажіть назву та коректний місцевий час у форматі ГГ:ХХ."
+    }
+  },
+  "selector": {
+    "category": {
+      "options": {
+        "added": "Додано рейс",
+        "removed": "Вилучено рейс",
+        "departure_changed": "Змінено відправлення",
+        "arrival_changed": "Змінено прибуття",
+        "stops_changed": "Змінено зупинки",
+        "first_changed": "Змінено перший рейс",
+        "last_changed": "Змінено останній рейс",
+        "calendar_changed": "Змінено дні курсування",
+        "frequency_changed": "Змінено кількість рейсів",
+        "gap_changed": "Змінено найбільший проміжок",
+        "window_access_changed": "Змінено доступність у часовому вікні"
+      }
+    },
+    "direction": {
+      "options": {
+        "forward": "Прямий",
+        "reverse": "Зворотний"
+      }
+    },
+    "mode": {
+      "options": {
+        "all": "Усі",
+        "first": "Перший",
+        "last": "Останній"
+      }
+    },
+    "sort": {
+      "options": {
+        "departure": "Відправлення",
+        "arrival": "Прибуття",
+        "duration": "Тривалість"
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "freshness": {
+        "name": "Актуальність розкладу",
+        "state": {
+          "fresh": "Актуальний",
+          "stale": "Застарілий",
+          "partial": "Неповний",
+          "unavailable": "Недоступний"
+        }
+      },
+      "last_sync": {
+        "name": "Остання повна перевірка ближніх дат"
+      },
+      "next_train_forward": {
+        "name": "Наступний рейс (прямий)"
+      },
+      "next_train_reverse": {
+        "name": "Наступний рейс (зворотний)"
+      },
+      "next_departure_forward": {
+        "name": "Наступне відправлення (прямий)"
+      },
+      "next_departure_reverse": {
+        "name": "Наступне відправлення (зворотний)"
+      },
+      "next_arrival_forward": {
+        "name": "Наступне прибуття (прямий)"
+      },
+      "next_arrival_reverse": {
+        "name": "Наступне прибуття (зворотний)"
+      },
+      "count_today_forward": {
+        "name": "Рейсів сьогодні (прямий)"
+      },
+      "count_today_reverse": {
+        "name": "Рейсів сьогодні (зворотний)"
+      },
+      "count_tomorrow_forward": {
+        "name": "Рейсів завтра (прямий)"
+      },
+      "count_tomorrow_reverse": {
+        "name": "Рейсів завтра (зворотний)"
+      },
+      "last_departure_forward": {
+        "name": "Останнє відправлення (прямий)"
+      },
+      "last_departure_reverse": {
+        "name": "Останнє відправлення (зворотний)"
+      }
+    },
+    "binary_sensor": {
+      "available_today_forward": {
+        "name": "Рейс доступний сьогодні (прямий)"
+      },
+      "available_today_reverse": {
+        "name": "Рейс доступний сьогодні (зворотний)"
+      }
+    },
+    "event": {
+      "schedule_change": {
+        "name": "Зміна розкладу",
+        "state": {
+          "added": "Додано рейс",
+          "removed": "Вилучено рейс",
+          "departure_changed": "Змінено відправлення",
+          "arrival_changed": "Змінено прибуття",
+          "stops_changed": "Змінено зупинки",
+          "first_changed": "Змінено перший рейс",
+          "last_changed": "Змінено останній рейс"
+        }
+      }
+    }
+  },
+  "services": {
+    "get_departures": {
+      "name": "Отримати відправлення",
+      "description": "Отримати планові відправлення профілю за дату.",
+      "fields": {
+        "device_id": {
+          "name": "Профіль",
+          "description": "Виберіть профіль або вкажіть його ID вручну."
+        },
+        "profile_id": {
+          "name": "ID профілю"
+        },
+        "direction": {
+          "name": "Напрямок"
+        },
+        "date": {
+          "name": "Дата посадки",
+          "description": "Дата посадки"
+        },
+        "from_time": {
+          "name": "Початок вікна"
+        },
+        "to_time": {
+          "name": "Кінець вікна"
+        },
+        "limit": {
+          "name": "Обмеження"
+        },
+        "mode": {
+          "name": "Режим"
+        }
+      }
+    },
+    "find_journeys": {
+      "name": "Знайти поїздки",
+      "description": "Знайти прямі поїздки для профілю.",
+      "fields": {
+        "device_id": {
+          "name": "Профіль",
+          "description": "Профіль"
+        },
+        "profile_id": {
+          "name": "ID профілю"
+        },
+        "direction": {
+          "name": "Напрямок"
+        },
+        "date": {
+          "name": "Дата посадки",
+          "description": "Дата посадки"
+        },
+        "from_time": {
+          "name": "Найраніше відправлення"
+        },
+        "to_time": {
+          "name": "До часу",
+          "description": "До часу"
+        },
+        "arrive_by": {
+          "name": "Прибути до (час)",
+          "description": "Включний місцевий час у дату посадки."
+        },
+        "sort": {
+          "name": "Сортування"
+        },
+        "walk_minutes": {
+          "name": "Час дороги"
+        },
+        "alternative_to": {
+          "name": "Виключений рейс"
+        },
+        "limit": {
+          "name": "Обмеження"
+        },
+        "arrive_by_datetime": {
+          "name": "Прибути до (дата й час)",
+          "description": "Дедлайн ISO 8601 з обов’язковим UTC-зміщенням, наприклад 2026-12-13T00:20:00+02:00."
+        }
+      }
+    },
+    "get_schedule_changes": {
+      "name": "Отримати зміни розкладу",
+      "description": "Прочитати журнал змін профілю.",
+      "fields": {
+        "device_id": {
+          "name": "Профіль",
+          "description": "Профіль"
+        },
+        "profile_id": {
+          "name": "ID профілю"
+        },
+        "direction": {
+          "name": "Напрямок"
+        },
+        "cursor": {
+          "name": "Курсор"
+        },
+        "limit": {
+          "name": "Обмеження"
+        },
+        "since": {
+          "name": "Починаючи з"
+        },
+        "types": {
+          "name": "Типи змін"
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,307 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Find stations",
+        "data": {
+          "origin_search": "Origin station search",
+          "destination_search": "Destination station search"
+        },
+        "description": "Enter up to five station names separated by commas in each field."
+      },
+      "stations": {
+        "title": "Select stations",
+        "data": {
+          "origins": "Origin stations",
+          "destinations": "Destination stations"
+        }
+      },
+      "settings": {
+        "title": "Profile settings",
+        "data": {
+          "name": "Profile name",
+          "walk_minutes": "Walk to station (minutes)",
+          "buffer_minutes": "Buffer (minutes)",
+          "reverse": "Enable reverse direction",
+          "horizon": "Forecast horizon (days)",
+          "interval_minutes": "Update interval (minutes)",
+          "from_time": "Window start (HH:MM, optional)",
+          "to_time": "Window end (HH:MM, optional)",
+          "categories": "Change categories"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Could not load station search results.",
+      "no_stations": "Select at least one station for each side.",
+      "overlapping_stations": "Origin and destination groups overlap.",
+      "invalid_settings": "Enter a name and valid local times in HH:MM format."
+    }
+  },
+  "options": {
+    "step": {
+      "stations": {
+        "title": "Select stations",
+        "data": {
+          "origins": "Origin stations",
+          "destinations": "Destination stations"
+        }
+      },
+      "settings": {
+        "title": "Profile settings",
+        "data": {
+          "name": "Profile name",
+          "walk_minutes": "Walk to station (minutes)",
+          "buffer_minutes": "Buffer (minutes)",
+          "reverse": "Enable reverse direction",
+          "horizon": "Forecast horizon (days)",
+          "interval_minutes": "Update interval (minutes)",
+          "from_time": "Window start (HH:MM, optional)",
+          "to_time": "Window end (HH:MM, optional)",
+          "categories": "Change categories"
+        }
+      },
+      "station_search": {
+        "title": "Find stations",
+        "description": "Search again to edit station selections. Existing selections remain available. Enter up to five station names separated by commas in each field.",
+        "data": {
+          "origin_search": "Origin station search",
+          "destination_search": "Destination station search"
+        }
+      },
+      "init": {
+        "title": "Profile settings",
+        "menu_options": {
+          "preferences": "Edit preferences",
+          "station_search": "Edit stations"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Could not load station search results.",
+      "no_stations": "Select at least one station for each side.",
+      "overlapping_stations": "Origin and destination groups overlap.",
+      "invalid_settings": "Enter a name and valid local times in HH:MM format."
+    }
+  },
+  "selector": {
+    "category": {
+      "options": {
+        "added": "Added train",
+        "removed": "Removed train",
+        "departure_changed": "Departure changed",
+        "arrival_changed": "Arrival changed",
+        "stops_changed": "Stops changed",
+        "first_changed": "First train changed",
+        "last_changed": "Last train changed",
+        "calendar_changed": "Operating days changed",
+        "frequency_changed": "Departure count changed",
+        "gap_changed": "Longest gap changed",
+        "window_access_changed": "Travel window availability changed"
+      }
+    },
+    "direction": {
+      "options": {
+        "forward": "Outbound",
+        "reverse": "Return"
+      }
+    },
+    "mode": {
+      "options": {
+        "all": "All",
+        "first": "First",
+        "last": "Last"
+      }
+    },
+    "sort": {
+      "options": {
+        "departure": "Departure",
+        "arrival": "Arrival",
+        "duration": "Duration"
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "freshness": {
+        "name": "Schedule freshness",
+        "state": {
+          "fresh": "Fresh",
+          "stale": "Stale",
+          "partial": "Partial",
+          "unavailable": "Unavailable"
+        }
+      },
+      "last_sync": {
+        "name": "Last complete near-term refresh"
+      },
+      "next_train_forward": {
+        "name": "Next train (outbound)"
+      },
+      "next_train_reverse": {
+        "name": "Next train (return)"
+      },
+      "next_departure_forward": {
+        "name": "Next departure (outbound)"
+      },
+      "next_departure_reverse": {
+        "name": "Next departure (return)"
+      },
+      "next_arrival_forward": {
+        "name": "Next arrival (outbound)"
+      },
+      "next_arrival_reverse": {
+        "name": "Next arrival (return)"
+      },
+      "count_today_forward": {
+        "name": "Trains today (outbound)"
+      },
+      "count_today_reverse": {
+        "name": "Trains today (return)"
+      },
+      "count_tomorrow_forward": {
+        "name": "Trains tomorrow (outbound)"
+      },
+      "count_tomorrow_reverse": {
+        "name": "Trains tomorrow (return)"
+      },
+      "last_departure_forward": {
+        "name": "Last departure (outbound)"
+      },
+      "last_departure_reverse": {
+        "name": "Last departure (return)"
+      }
+    },
+    "binary_sensor": {
+      "available_today_forward": {
+        "name": "Train available today (outbound)"
+      },
+      "available_today_reverse": {
+        "name": "Train available today (return)"
+      }
+    },
+    "event": {
+      "schedule_change": {
+        "name": "Schedule change",
+        "state": {
+          "added": "Train added",
+          "removed": "Train removed",
+          "departure_changed": "Departure changed",
+          "arrival_changed": "Arrival changed",
+          "stops_changed": "Stops changed",
+          "first_changed": "First train changed",
+          "last_changed": "Last train changed"
+        }
+      }
+    }
+  },
+  "services": {
+    "get_departures": {
+      "name": "Get departures",
+      "description": "Get planned departures for a profile and day.",
+      "fields": {
+        "device_id": {
+          "name": "Profile",
+          "description": "Select a profile or enter its ID manually."
+        },
+        "profile_id": {
+          "name": "Profile ID"
+        },
+        "direction": {
+          "name": "Direction"
+        },
+        "date": {
+          "name": "Boarding date",
+          "description": "Boarding date"
+        },
+        "from_time": {
+          "name": "Window start"
+        },
+        "to_time": {
+          "name": "Window end"
+        },
+        "limit": {
+          "name": "Limit"
+        },
+        "mode": {
+          "name": "Mode"
+        }
+      }
+    },
+    "find_journeys": {
+      "name": "Find journeys",
+      "description": "Find direct journeys for a profile.",
+      "fields": {
+        "device_id": {
+          "name": "Profile",
+          "description": "Profile"
+        },
+        "profile_id": {
+          "name": "Profile ID"
+        },
+        "direction": {
+          "name": "Direction"
+        },
+        "date": {
+          "name": "Boarding date",
+          "description": "Boarding date"
+        },
+        "from_time": {
+          "name": "Earliest departure"
+        },
+        "to_time": {
+          "name": "Until time",
+          "description": "Until time"
+        },
+        "arrive_by": {
+          "name": "Arrive by (time)",
+          "description": "Inclusive local time on the boarding date."
+        },
+        "sort": {
+          "name": "Sort by"
+        },
+        "walk_minutes": {
+          "name": "Walk time"
+        },
+        "alternative_to": {
+          "name": "Excluded train instance"
+        },
+        "limit": {
+          "name": "Limit"
+        },
+        "arrive_by_datetime": {
+          "name": "Arrive by (date and time)",
+          "description": "An ISO 8601 deadline with a UTC offset, for example 2026-12-13T00:20:00+02:00."
+        }
+      }
+    },
+    "get_schedule_changes": {
+      "name": "Get schedule changes",
+      "description": "Read the profile change journal.",
+      "fields": {
+        "device_id": {
+          "name": "Profile",
+          "description": "Profile"
+        },
+        "profile_id": {
+          "name": "Profile ID"
+        },
+        "direction": {
+          "name": "Direction"
+        },
+        "cursor": {
+          "name": "Cursor"
+        },
+        "limit": {
+          "name": "Limit"
+        },
+        "since": {
+          "name": "Since"
+        },
+        "types": {
+          "name": "Change types"
+        }
+      }
+    }
+  }
+}
