@@ -12,6 +12,7 @@ Unofficial integration for planning Ukrainian suburban rail commutes and monitor
 - Direct trips grouped by train, with all available boarding and alighting options. Choose the next reachable train or sort by departure, arrival, or duration.
 - Scheduled timetable comparisons, stale and partial data indicators, and a persistent change journal with a cursor.
 - Home Assistant entities, action responses, and change events. English and Ukrainian interface translations.
+- An upcoming departures sensor per enabled direction. Use it in templates or with the optional M3 Departures Card.
 
 ## Install with Marketplace
 
@@ -20,14 +21,14 @@ Unofficial integration for planning Ukrainian suburban rail commutes and monitor
 Home Assistant 2026.12 uses the built-in Marketplace, which replaced HACS and reads the same repository format.
 
 1. Open **Settings → Marketplace → Add from link** and enter `https://github.com/rodion981/ha-ukrzaliznytsia`. Connect GitHub in the Marketplace if prompted. Select **Integration** if asked.
-2. Open the repository, choose **⋮ → Install another version**, and select `v0.1.1`.
+2. Open the repository, choose **⋮ → Install another version**, and select `v0.1.2`.
 3. Install and restart Home Assistant. Go to **Settings → Devices & services → Add integration**, search for **Ukrzaliznytsia**, and create a profile.
 
 The [legacy HACS link](https://my.home-assistant.io/redirect/hacs_repository/?owner=rodion981&repository=ha-ukrzaliznytsia&category=integration) opens Marketplace on supported Home Assistant versions.
 
 ### Manual installation
 
-Download the [source archive for v0.1.1](https://github.com/rodion981/ha-ukrzaliznytsia/archive/refs/tags/v0.1.1.zip). Copy the entire `custom_components/ukrzaliznytsia` directory into `<HA configuration>/custom_components/`, restart, and add the integration from **Devices & services**. No YAML configuration is required.
+Download the [source archive for v0.1.2](https://github.com/rodion981/ha-ukrzaliznytsia/archive/refs/tags/v0.1.2.zip). Copy the entire `custom_components/ukrzaliznytsia` directory into `<HA configuration>/custom_components/`, restart, and add the integration from **Devices & services**. No YAML configuration is required.
 
 ### Update
 
@@ -48,6 +49,29 @@ Each direction offers the next reachable train, planned departure and arrival, c
 | `ukrzaliznytsia.get_schedule_changes` | Read stored changes and continue with a cursor. |
 
 `arrive_by` applies to the boarding date. For a deadline after midnight, pass an offset-aware ISO 8601 value in `arrive_by_datetime`. Schedule events include a change ID and compact before/after values. See [entity and action contracts and automation examples](ENTITY_DESIGN.md).
+
+## Departure boards with M3 Departures Card
+
+After adding a profile, find the two **Upcoming departures** sensors on the profile's device page. Use their actual entity IDs in these examples. The second sensor is created when the return direction is enabled. The integration and its sensors also work without [M3 Departures Card](https://github.com/j0sp0r/m3-cards/blob/main/docs/cards/departures-card.md).
+
+```yaml
+type: custom:m3-departures-card
+entity: sensor.irpin_kyiv_upcoming_departures_to_destination
+name: Irpin to Kyiv
+max: 8
+```
+
+```yaml
+type: custom:m3-departures-card
+entity: sensor.irpin_kyiv_upcoming_departures_back_to_origin
+max: 8
+fields:
+  list: departures
+  planned_time: planned_departure
+  stop: boarding_station
+```
+
+The first example uses automatic detection. The second maps the boarding stop. Each board shows up to eight trains from the cached timetable, with the earliest upcoming boarding per train. Leave `walking_time` unset in the card to use the profile's walk time plus departure buffer. A card setting overrides that total. The card checks reachability for the displayed boarding. Use `find_journeys` to check whether you can still board the same train at a later stop. `schedule_status` on the sensor distinguishes stale, partial, and unavailable data. The card itself does not show this status. Arrival options are available in the sensor attributes.
 
 ## Limits and issue reports
 

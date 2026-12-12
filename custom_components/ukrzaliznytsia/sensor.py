@@ -1,30 +1,41 @@
-"""Small schedule and data-quality sensors."""
+"""Schedule, departure board, and data-quality sensors."""
 
 from datetime import UTC, datetime, timedelta
 
 from homeassistant.components.sensor import SensorDeviceClass, SensorEntity, SensorEntityDescription
 from homeassistant.const import EntityCategory
+from homeassistant.core import callback
 
 from .entity import ProfileEntity
 from .source_parser import KYIV
 
 _DIRECTIONAL = (
-    SensorEntityDescription(key="next_train"),
-    SensorEntityDescription(key="next_departure", device_class=SensorDeviceClass.TIMESTAMP),
-    SensorEntityDescription(key="next_arrival", device_class=SensorDeviceClass.TIMESTAMP),
-    SensorEntityDescription(key="count_today", native_unit_of_measurement="trips"),
-    SensorEntityDescription(key="count_tomorrow", native_unit_of_measurement="trips"),
-    SensorEntityDescription(key="last_departure", device_class=SensorDeviceClass.TIMESTAMP),
+    SensorEntityDescription(key="next_train", icon="mdi:train"),
+    SensorEntityDescription(
+        key="next_departure", device_class=SensorDeviceClass.TIMESTAMP, icon="mdi:clock-start"
+    ),
+    SensorEntityDescription(
+        key="next_arrival", device_class=SensorDeviceClass.TIMESTAMP, icon="mdi:clock-end"
+    ),
+    SensorEntityDescription(key="count_today", icon="mdi:calendar-today"),
+    SensorEntityDescription(key="count_tomorrow", icon="mdi:calendar-arrow-right"),
+    SensorEntityDescription(
+        key="last_departure", device_class=SensorDeviceClass.TIMESTAMP, icon="mdi:clock-outline"
+    ),
 )
+_BOARD = SensorEntityDescription(key="departures", icon="mdi:timetable")
+_BOARD_LIMIT = 8
 _PROFILE = (
     SensorEntityDescription(
         key="freshness",
+        icon="mdi:calendar-check",
         device_class=SensorDeviceClass.ENUM,
         options=["fresh", "partial", "stale", "unavailable"],
         entity_category=EntityCategory.DIAGNOSTIC,
     ),
     SensorEntityDescription(
         key="last_sync",
+        icon="mdi:update",
         device_class=SensorDeviceClass.TIMESTAMP,
         entity_category=EntityCategory.DIAGNOSTIC,
     ),
@@ -40,7 +51,108 @@ async def async_setup_entry(hass, entry, async_add_entities):
             for description in _DIRECTIONAL
         ]
         + [TimetableSensor(coordinator, description) for description in _PROFILE]
+        + [
+            DepartureBoardSensor(coordinator, _BOARD, direction)
+            for direction in coordinator.directions
+        ]
     )
+
+
+def _departure_board(coordinator, direction, now):
+    """Return future scheduled departures and the quality of the dates searched."""
+    rows = []
+    seen = set()
+    today = now.astimezone(KYIV).date()
+    threshold = now.astimezone(UTC)
+    walk = coordinator.profile.walk_minutes + coordinator.profile.buffer_minutes
+    for offset in range(coordinator.horizon):
+        day = today + timedelta(days=offset)
+        daily = []
+        # This is a station board. The card, not the journey planner, applies walking time.
+        for group in coordinator.journeys(day, direction):
+            if group.trip.instance_id in seen:
+                continue
+            selected = next(
+                (
+                    leg
+                    for leg in group.journeys
+                    if leg.boarding.departure.astimezone(UTC) >= threshold
+                ),
+                None,
+            )
+            if selected is None:
+                continue
+            boarding = selected.boarding
+            options = {}
+            for leg in group.journeys:
+                if leg.boarding.sequence == boarding.sequence:
+                    stop = leg.arrival
+                    options.setdefault(
+                        (stop.station_id, stop.arrival.isoformat()),
+                        {
+                            "station_id": stop.station_id,
+                            "station": stop.station_name or stop.station_id,
+                            "arrival_time": stop.arrival.isoformat(),
+                        },
+                    )
+            seen.add(group.trip.instance_id)
+            row = {
+                "line": group.trip.number,
+                "destination": selected.arrival.station_name or selected.arrival.station_id,
+                "planned_departure": boarding.departure.isoformat(),
+                "type": "suburban",
+                "boarding_station": boarding.station_name or boarding.station_id,
+                "arrival_time": selected.arrival.arrival.isoformat(),
+                "arrival_options": list(options.values()),
+                "instance_id": group.trip.instance_id,
+                "walking_time": walk,
+            }
+            daily.append((boarding.departure.astimezone(UTC), group.trip.instance_id, row))
+        rows.extend(row for _, _, row in sorted(daily))
+        if len(rows) >= _BOARD_LIMIT:
+            break
+    return rows[:_BOARD_LIMIT], coordinator.search_status(today, day, direction)
+
+
+class DepartureBoardSensor(ProfileEntity, SensorEntity):
+    """Expose the next planned departures without recording their full payload."""
+
+    _unrecorded_attributes = frozenset({"departures"})
+
+    def __init__(self, coordinator, description, direction):
+        super().__init__(coordinator, description, direction)
+        self._departures, self._schedule_status = _departure_board(
+            coordinator, direction, datetime.now(KYIV)
+        )
+
+    @property
+    def available(self):
+        return super().available and self._schedule_status != "unavailable"
+
+    @property
+    def native_value(self):
+        if not self._departures and self._schedule_status == "partial":
+            return None
+        return len(self._departures)
+
+    @property
+    def extra_state_attributes(self):
+        return {
+            "departures": self._departures,
+            "schedule_status": self._schedule_status,
+            "operational_status": "unknown",
+        }
+
+    @callback
+    def _handle_coordinator_update(self):
+        self._departures, self._schedule_status = _departure_board(
+            self.coordinator, self.direction, datetime.now(KYIV)
+        )
+        super()._handle_coordinator_update()
+
+    @callback
+    def _tick(self, _now):
+        self._handle_coordinator_update()
 
 
 class TimetableSensor(ProfileEntity, SensorEntity):

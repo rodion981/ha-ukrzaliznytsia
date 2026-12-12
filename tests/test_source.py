@@ -67,6 +67,8 @@ def test_synthetic_journeys_in_both_directions():
     (forward,) = plan(trips, PROFILE, day=DAY, direction="forward")
     (backward,) = plan(trips, PROFILE, day=DAY, direction="reverse")
     assert forward.trip.number == "6614"
+    assert forward.recommended.boarding.station_name == "Станція 88"
+    assert forward.recommended.arrival.station_name == "Станція 85"
     assert {stop.arrival.station_id: stop.arrival.arrival.time() for stop in forward.journeys} == {
         "85": time(11, 30),
         "2": time(11, 50),

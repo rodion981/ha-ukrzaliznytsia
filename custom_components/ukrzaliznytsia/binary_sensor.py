@@ -13,7 +13,9 @@ async def async_setup_entry(hass, entry, async_add_entities):
     async_add_entities(
         [
             AvailableSensor(
-                coordinator, BinarySensorEntityDescription(key="available_today"), direction
+                coordinator,
+                BinarySensorEntityDescription(key="available_today", icon="mdi:train-variant"),
+                direction,
             )
             for direction in coordinator.directions
         ]

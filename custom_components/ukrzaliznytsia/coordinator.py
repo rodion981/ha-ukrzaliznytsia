@@ -91,6 +91,7 @@ def _dump_trip(trip: Trip) -> dict:
         "stops": [
             {
                 "station_id": stop.station_id,
+                "station_name": stop.station_name,
                 "sequence": stop.sequence,
                 "arrival": stop.arrival.isoformat() if stop.arrival else None,
                 "departure": stop.departure.isoformat() if stop.departure else None,
@@ -119,6 +120,7 @@ def _load_trip(raw: dict) -> Trip:
                 timestamp(row["departure"]),
                 row["pickup"],
                 row["dropoff"],
+                station_name=row.get("station_name"),
             )
             for row in raw["stops"]
         ),

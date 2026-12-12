@@ -42,6 +42,7 @@ async def async_setup_entry(hass, entry, async_add_entities):
 
 class ScheduleChangeEvent(EventEntity):
     _attr_has_entity_name = True
+    _attr_icon = "mdi:calendar-alert"
     _attr_translation_key = "schedule_change"
     _attr_event_types = list(EVENT_TYPES)
 

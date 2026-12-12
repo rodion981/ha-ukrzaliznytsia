@@ -132,52 +132,62 @@
           "unavailable": "Unavailable"
         }
       },
+      "departures_forward": {
+        "name": "Upcoming departures (to destination)"
+      },
+      "departures_reverse": {
+        "name": "Upcoming departures (back to origin)"
+      },
       "last_sync": {
         "name": "Last complete near-term refresh"
       },
       "next_train_forward": {
-        "name": "Next train (outbound)"
+        "name": "Next train (to destination)"
       },
       "next_train_reverse": {
-        "name": "Next train (return)"
+        "name": "Next train (back to origin)"
       },
       "next_departure_forward": {
-        "name": "Next departure (outbound)"
+        "name": "Next departure (to destination)"
       },
       "next_departure_reverse": {
-        "name": "Next departure (return)"
+        "name": "Next departure (back to origin)"
       },
       "next_arrival_forward": {
-        "name": "Next arrival (outbound)"
+        "name": "Next arrival (to destination)"
       },
       "next_arrival_reverse": {
-        "name": "Next arrival (return)"
+        "name": "Next arrival (back to origin)"
       },
       "count_today_forward": {
-        "name": "Trains today (outbound)"
+        "name": "Trains today (to destination)",
+        "unit_of_measurement": "trips"
       },
       "count_today_reverse": {
-        "name": "Trains today (return)"
+        "name": "Trains today (back to origin)",
+        "unit_of_measurement": "trips"
       },
       "count_tomorrow_forward": {
-        "name": "Trains tomorrow (outbound)"
+        "name": "Trains tomorrow (to destination)",
+        "unit_of_measurement": "trips"
       },
       "count_tomorrow_reverse": {
-        "name": "Trains tomorrow (return)"
+        "name": "Trains tomorrow (back to origin)",
+        "unit_of_measurement": "trips"
       },
       "last_departure_forward": {
-        "name": "Last departure (outbound)"
+        "name": "Last departure (to destination)"
       },
       "last_departure_reverse": {
-        "name": "Last departure (return)"
+        "name": "Last departure (back to origin)"
       }
     },
     "binary_sensor": {
       "available_today_forward": {
-        "name": "Train available today (outbound)"
+        "name": "Train available today (to destination)"
       },
       "available_today_reverse": {
-        "name": "Train available today (return)"
+        "name": "Train available today (back to origin)"
       }
     },
     "event": {

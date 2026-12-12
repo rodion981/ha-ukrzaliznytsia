@@ -40,6 +40,7 @@ class Call:
     sid: str
     arrival: time | None
     departure: time | None
+    station_name: str | None = None
 
 
 @dataclass(frozen=True)
@@ -214,7 +215,7 @@ def parse_train(html: str, tid: str) -> Train:
             raise TimetableError("train stop sequence is not increasing")
         arrival, departure = _parse_clock(row[2]), _parse_clock(row[3])
         if arrival is not None or departure is not None:
-            calls.append(Call(int(_text(row[0])), sid, arrival, departure))
+            calls.append(Call(int(_text(row[0])), sid, arrival, departure, _text(row[1]) or None))
     if len(calls) < 2 or calls[0].departure is None or calls[-1].arrival is None:
         raise TimetableError("train stop list does not have a start and end")
     return Train(tid, number, tuple(calls))
@@ -285,7 +286,7 @@ def materialize(train: Train, row: BoardRow, anchor: str, day: date) -> Trip:
             if value is not None:
                 previous = value.astimezone(UTC)
             times.append(value)
-        stops.append(StopTime(call.sid, call.sequence, *times))
+        stops.append(StopTime(call.sid, call.sequence, *times, station_name=call.station_name))
     return Trip(
         f"uz:{service_day}:{train.tid}",
         train.tid,

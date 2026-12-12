@@ -12,6 +12,7 @@ class StopTime:
     departure: datetime | None
     pickup: bool = True
     dropoff: bool = True
+    station_name: str | None = None
 
 
 @dataclass(frozen=True)

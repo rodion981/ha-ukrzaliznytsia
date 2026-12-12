@@ -21,6 +21,8 @@ def test_home_assistant_profile_and_durable_changes(tmp_path):
     from homeassistant.bootstrap import async_load_base_functionality
     from homeassistant.config_entries import ConfigEntries, ConfigEntryState
     from homeassistant.core import HomeAssistant
+    from homeassistant.helpers import entity_registry as er
+    from homeassistant.helpers import translation
     from homeassistant.util.file import WriteError
 
     source = Path(__file__).resolve().parents[1] / "custom_components" / DOMAIN
@@ -129,6 +131,31 @@ def test_home_assistant_profile_and_durable_changes(tmp_path):
             coordinator = entry.runtime_data
             assert coordinator.profile.destinations == ("85", "1", "2")
             assert coordinator.journal.changes() == ()
+            registry = er.async_get(hass)
+            requested = client.requested.copy()
+            board_ids = {}
+            for direction in ("forward", "reverse"):
+                board_id = registry.async_get_entity_id(
+                    "sensor", DOMAIN, f"{entry.entry_id}_{direction}_departures"
+                )
+                board_ids[direction] = board_id
+                board = hass.states.get(board_id)
+                assert board.attributes["icon"] == "mdi:timetable"
+                assert board.attributes["schedule_status"] == "fresh"
+                assert isinstance(board.attributes["departures"], list)
+                json.dumps(dict(board.attributes))
+            assert client.requested == requested
+            count_id = registry.async_get_entity_id(
+                "sensor", DOMAIN, f"{entry.entry_id}_forward_count_today"
+            )
+            assert hass.states.get(count_id).attributes["unit_of_measurement"] == "trips"
+            ukrainian = await translation.async_get_translations(hass, "uk", "entity", [DOMAIN])
+            assert (
+                ukrainian[
+                    f"component.{DOMAIN}.entity.sensor.count_today_forward.unit_of_measurement"
+                ]
+                == "рейсів"
+            )
 
             async def call(action, **fields):
                 return await hass.services.async_call(
@@ -220,6 +247,19 @@ def test_home_assistant_profile_and_durable_changes(tmp_path):
             await hass.async_block_till_done(wait_background_tasks=True)
             assert entry.runtime_data.profile.walk_minutes == 20
             assert entry.runtime_data.profile.name == "Пілот 2"
+            assert (
+                registry.async_get_entity_id(
+                    "sensor", DOMAIN, f"{entry.entry_id}_forward_count_today"
+                )
+                == count_id
+            )
+            for direction, board_id in board_ids.items():
+                assert (
+                    registry.async_get_entity_id(
+                        "sensor", DOMAIN, f"{entry.entry_id}_{direction}_departures"
+                    )
+                    == board_id
+                )
             assert (await call("get_schedule_changes", types=["departure_changed"]))[
                 "changes"
             ] == changes["changes"]
