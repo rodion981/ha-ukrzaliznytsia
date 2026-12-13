@@ -288,6 +288,17 @@ def parse_vezemo(html: str, received_at: datetime) -> VezemoSnapshot:
             details = []
         elif "delay-row__detail--stop" in classes and current is not None:
             details.append(_stop(row))
+        elif "delay-row__detail--gap" in classes and current is not None and current[-1]:
+            cells = row.find_all("td", recursive=False)
+            if (
+                "delay-row__detail" not in classes
+                or len(cells) != 2
+                or "delay-detail__rail" not in cells[0].get("class", [])
+                or cells[1].get("colspan") != "7"
+                or _text(row)
+                or cells[1].find() is not None
+            ):
+                raise TimetableError("invalid operational route separator")
         else:
             raise TimetableError("unexpected operational board row")
     finish()

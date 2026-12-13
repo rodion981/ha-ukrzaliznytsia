@@ -99,3 +99,74 @@ def test_invalid_response_preserves_cached_data_and_enters_backoff(tmp_path):
         await hass.async_stop(force=True)
 
     asyncio.run(run())
+
+
+def test_deferred_refresh_keeps_original_timer_and_recovers_automatically(tmp_path, caplog):
+    async def run():
+        hass, feed, session = make_feed(tmp_path, Response(200, b"bad HTML"))
+        remove = feed.async_add_listener(lambda: None)
+        snapshot = VezemoSnapshot(datetime.now(UTC), datetime.now(UTC), ())
+        clock = "custom_components.ukrzaliznytsia.operational_feed.monotonic"
+        try:
+            with patch(clock, return_value=100):
+                await feed.async_refresh()
+            failure = feed.request_diagnostics()
+            assert failure["last_http_status"] == 200
+            assert failure["response_size_bytes"] == 8
+            assert failure["response_size_complete"]
+            assert "heading or table missing" in failure["last_error"]
+            assert failure["last_error"] in caplog.text and "bad HTML" not in caplog.text
+            with (
+                patch(clock, return_value=700),
+                patch.object(hass.loop, "call_at", wraps=hass.loop.call_at) as timers,
+            ):
+                await feed.async_refresh()
+                timer = next(
+                    call
+                    for call in timers.call_args_list
+                    if getattr(call.args[1], "__name__", "") == "__wrap_handle_refresh_interval"
+                )
+            remaining = timer.args[0] - hass.loop.time()
+            assert 1198 <= remaining <= 1201
+            state = feed.request_diagnostics()
+            assert state == {**failure, "fetch_state": "deferred"}
+            assert session.get.call_count == 1
+            feed._async_unsub_refresh()
+            with (
+                patch(clock, return_value=1900),
+                patch(
+                    "custom_components.ukrzaliznytsia.operational_feed.parse_vezemo",
+                    return_value=snapshot,
+                ),
+            ):
+                timer.args[1](*timer.args[2:])
+                await hass.async_block_till_done(wait_background_tasks=True)
+            assert feed.data is snapshot and feed.last_update_success
+            assert session.get.call_count == 2
+            recovered = feed.request_diagnostics()
+            assert recovered["last_attempt"] != failure["last_attempt"]
+            assert recovered["consecutive_failures"] == 0
+            assert recovered["last_error"] is recovered["next_retry_at"] is None
+            assert recovered["fetch_state"] == "success"
+        finally:
+            remove()
+            await hass.async_stop(force=True)
+
+    asyncio.run(run())
+
+
+def test_decoded_size_limit_and_http_failure_diagnostics(tmp_path):
+    async def run():
+        hass, feed, _ = make_feed(tmp_path, Response(200, b"x" * 2_000_001))
+        try:
+            with pytest.raises(UpdateFailed, match="2000000 decoded bytes"):
+                await feed._async_update_data()
+            state = feed.request_diagnostics()
+            assert state["response_size_bytes"] == 2_000_001
+            assert state["response_size_complete"] is False
+            assert state["last_http_status"] == 200
+            assert state["last_attempt"] is not None
+        finally:
+            await hass.async_stop(force=True)
+
+    asyncio.run(run())

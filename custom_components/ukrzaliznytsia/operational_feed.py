@@ -3,6 +3,7 @@
 import asyncio
 import logging
 from datetime import UTC, datetime, timedelta
+from math import ceil
 from time import monotonic
 
 from aiohttp import ClientError, ClientTimeout, DummyCookieJar
@@ -41,16 +42,44 @@ class OperationalFeed(DataUpdateCoordinator[VezemoSnapshot]):
         self._not_before = 0.0
         self._failures = 0
         self.last_success: datetime | None = None
+        self.last_attempt: datetime | None = None
+        self.last_error: str | None = None
+        self.next_retry_at: datetime | None = None
+        self.last_http_status: int | None = None
+        self.response_size_bytes: int | None = None
+        self.response_size_complete = False
+        self.fetch_state = "idle"
 
     @callback
     def _detach(self, _event):
         self._session.detach()
 
-    def _backoff(self, minimum: float = 0) -> None:
+    def _failure(self, reason: str, *, minimum: float = 0) -> UpdateFailed:
         self._failures += 1
-        seconds = max(minimum, min(21600, 1800 * 2 ** min(self._failures - 1, 4)))
+        now = datetime.now(UTC)
+        maximum = (datetime.max.replace(tzinfo=UTC) - now).days * 86400
+        seconds = min(maximum, max(minimum, min(21600, 1800 * 2 ** min(self._failures - 1, 4))))
         self._not_before = monotonic() + seconds
+        self.next_retry_at = now + timedelta(seconds=seconds)
         self.update_interval = timedelta(seconds=seconds)
+        self.last_error = reason
+        self.fetch_state = "failed"
+        # HA logs the first failure and recovery itself. Log new HTTP attempts during an outage too.
+        if not self.last_update_success:
+            _LOGGER.warning("Operational feed attempt failed: %s", reason)
+        return UpdateFailed(reason, retry_after=ceil(seconds))
+
+    def request_diagnostics(self) -> dict:
+        return {
+            "last_error": self.last_error,
+            "consecutive_failures": self._failures,
+            "next_retry_at": self.next_retry_at.isoformat() if self.next_retry_at else None,
+            "last_attempt": self.last_attempt.isoformat() if self.last_attempt else None,
+            "last_http_status": self.last_http_status,
+            "response_size_bytes": self.response_size_bytes,
+            "response_size_complete": self.response_size_complete,
+            "fetch_state": self.fetch_state,
+        }
 
     async def _async_update_data(self) -> VezemoSnapshot:
         async with self._request_lock:
@@ -63,8 +92,18 @@ class OperationalFeed(DataUpdateCoordinator[VezemoSnapshot]):
             await asyncio.sleep(remainder)
         if monotonic() < self._not_before:
             if self.last_update_success and self.data is not None:
+                self.fetch_state = "cached"
                 return self.data
-            raise UpdateFailed("operational feed request is deferred")
+            self.fetch_state = "deferred"
+            remaining = max(1, ceil(self._not_before - monotonic()))
+            _LOGGER.debug(
+                "Operational HTTP request deferred for %s seconds; no request sent", remaining
+            )
+            raise UpdateFailed("operational feed request is deferred", retry_after=remaining)
+        self.last_attempt = datetime.now(UTC)
+        self.fetch_state = "requesting"
+        self.last_http_status = self.response_size_bytes = None
+        self.response_size_complete = False
         try:
             async with self._session.get(
                 VEZEMO_URL,
@@ -74,24 +113,42 @@ class OperationalFeed(DataUpdateCoordinator[VezemoSnapshot]):
                 timeout=ClientTimeout(total=15),
                 allow_redirects=False,
             ) as response:
+                self.last_http_status = response.status
                 if response.status != 200:
                     wait = 21600 if response.status in (401, 403) else 0
                     if response.status == 429:
                         wait = _retry_after(response.headers.get("Retry-After"))
-                    self._backoff(wait)
-                    raise UpdateFailed(f"operational feed returned HTTP {response.status}")
+                    raise self._failure(
+                        f"operational feed returned HTTP {response.status}", minimum=wait
+                    )
                 content = bytearray()
+                self.response_size_bytes = 0
                 async for chunk in response.content.iter_chunked(65536):
+                    self.response_size_bytes += len(chunk)
+                    if self.response_size_bytes > _MAX_BYTES:
+                        raise self._failure(
+                            f"operational document exceeds {_MAX_BYTES} decoded bytes"
+                        )
                     content.extend(chunk)
-                    if len(content) > _MAX_BYTES:
-                        raise TimetableError("operational document exceeds the response limit")
+                self.response_size_complete = True
             received = datetime.now(UTC)
             result = await asyncio.to_thread(parse_vezemo, content.decode("utf-8"), received)
-        except (ClientError, TimeoutError, UnicodeError, TimetableError) as err:
-            self._backoff()
-            raise UpdateFailed("operational response is unavailable or invalid") from err
+        except TimeoutError:
+            raise self._failure("operational HTTP request timed out") from None
+        except ClientError as err:
+            raise self._failure(
+                f"operational HTTP transport failure ({type(err).__name__})"
+            ) from None
+        except UnicodeError:
+            raise self._failure("operational response is not valid UTF-8") from None
+        except TimetableError as err:
+            # Parser errors are fixed descriptions, with no HTML or request metadata.
+            raise self._failure(f"operational HTML rejected: {err}") from None
         self.last_success = received
         self._failures = 0
+        self.last_error = None
+        self.next_retry_at = None
+        self.fetch_state = "success"
         self.update_interval = _ACTIVE if result.observations else _IDLE
         self._not_before = monotonic() + self.update_interval.total_seconds()
         return result

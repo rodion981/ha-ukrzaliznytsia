@@ -197,7 +197,16 @@ class DepartureBoardSensor(ProfileEntity, SensorEntity):
 
 
 class TimetableSensor(ProfileEntity, SensorEntity):
-    _unrecorded_attributes = frozenset({"rejection_reasons", "last_match", "source_published_at"})
+    _unrecorded_attributes = frozenset(
+        {
+            "rejection_reasons",
+            "last_match",
+            "source_published_at",
+            "last_attempt",
+            "next_retry_at",
+            "response_size_bytes",
+        }
+    )
 
     @property
     def native_value(self):

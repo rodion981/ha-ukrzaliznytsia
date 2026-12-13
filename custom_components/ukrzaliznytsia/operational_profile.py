@@ -16,6 +16,7 @@ from homeassistant.util.file import WriteError
 from homeassistant.util.json import load_json
 
 from .const import DOMAIN
+from .operational_feed import OperationalFeed
 from .operations import (
     FORECAST_TTL,
     OperationalObservation,
@@ -28,7 +29,6 @@ from .source_parser import KYIV
 
 if TYPE_CHECKING:
     from .coordinator import ProfileCoordinator
-    from .operational_feed import OperationalFeed
 
 _LOGGER = logging.getLogger(__name__)
 _DATETIME_FIELDS = (
@@ -411,6 +411,8 @@ class OperationalProfile:
             "unmatched_observations": self.unmatched,
             "rejection_reasons": result.reasons if result else {},
         }
+        if isinstance(self.feed, OperationalFeed):
+            summary.update(self.feed.request_diagnostics())
         if number is not None:
             summary["train_number"] = number
             summary["train_in_snapshot"] = bool(

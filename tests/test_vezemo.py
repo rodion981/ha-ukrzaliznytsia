@@ -102,6 +102,30 @@ def test_reject_incomplete_rows_and_unverified_empty_responses():
         )
 
 
+def test_source_layout_gap_does_not_hide_forecasts_or_cancellations():
+    # Minimal reconstruction of the decorative row observed on the 09:14 board.
+    gap = (
+        '<tr class="delay-row__detail delay-row__detail--gap" hidden>'
+        '<td class="delay-detail__rail"><span aria-hidden="true" class="delay-detail__node"></span></td>'
+        '<td colspan="7"></td></tr>'
+    )
+    row = train("6626", "В дорозі", delay="+3:47", expected="01:58", planned="22:11", route=True)
+    detail = stop("ІРПІНЬ", "+3:47", "00:58", "21:11")
+    cancellation = train("6452", "Скасовано", date_text="12.12")
+    ongoing, cancelled = parse_vezemo(
+        board(row + gap + detail + cancellation), RECEIVED
+    ).observations
+    assert [reading.station for reading in ongoing.stops] == ["ІРПІНЬ"]
+    assert cancelled.status == "cancelled"
+    for invalid in (
+        gap + row + detail,
+        row + gap,
+        row + gap.replace("</td></tr>", "text</td></tr>") + detail,
+    ):
+        with pytest.raises(TimetableError):
+            parse_vezemo(board(invalid), RECEIVED)
+
+
 def test_clock_boundaries_and_validation():
     row = train("6452", "Скасовано", date_text="31.12")
     snapshot = parse_vezemo(board(row, "1 січня 00:01"), datetime(2026, 12, 31, 22, 2, tzinfo=UTC))
