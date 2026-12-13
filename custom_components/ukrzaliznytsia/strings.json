@@ -379,6 +379,29 @@
           "name": "Train number"
         }
       }
+    },
+    "get_schedule_diagnostics": {
+      "name": "Schedule diagnostics",
+      "description": "Inspect scan progress, incomplete dates and request budgets.",
+      "fields": {
+        "device_id": {
+          "name": "Profile",
+          "description": "Select a profile or enter its ID manually."
+        },
+        "profile_id": {
+          "name": "Profile ID"
+        },
+        "direction": {
+          "name": "Direction"
+        },
+        "date": {
+          "name": "Boarding date",
+          "description": "Boarding date"
+        },
+        "include_candidates": {
+          "name": "Include candidates"
+        }
+      }
     }
   }
 }

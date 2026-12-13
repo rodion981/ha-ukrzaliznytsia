@@ -52,7 +52,10 @@ def _record_keys(trips: list[Trip], baseline: dict) -> list[str]:
     keys = {}
     for index, trip in enumerate(trips):
         legacy = f"{trip.number}:{trip.instance_id}"
-        if trip.instance_id in by_instance:
+        if (
+            trip.instance_id in by_instance
+            and baseline[by_instance[trip.instance_id]].get("number") == trip.number
+        ):
             keys[index] = by_instance[trip.instance_id]
         elif legacy in baseline:
             keys[index] = legacy
@@ -61,13 +64,31 @@ def _record_keys(trips: list[Trip], baseline: dict) -> list[str]:
         if index in keys:
             continue
         candidate = by_source.get(trip.source_trip_id)
-        if candidate and candidate not in used and source_ids[trip.source_trip_id] == 1:
+        if (
+            candidate
+            and candidate not in used
+            and source_ids[trip.source_trip_id] == 1
+            and baseline[candidate].get("number") == trip.number
+        ):
             keys[index] = candidate
             used.add(candidate)
     for index, trip in enumerate(trips):
         if index in keys:
             continue
         candidate = by_number.get(trip.number) if numbers[trip.number] == 1 else None
+        if candidate:
+            # A reused number with different terminals is not evidence of continuity.
+            stops = baseline[candidate].get("stops")
+            if (
+                stops
+                and trip.stops
+                and (stops[0], stops[-1])
+                != (
+                    trip.stops[0].station_id,
+                    trip.stops[-1].station_id,
+                )
+            ):
+                candidate = None
         if not candidate or candidate in used:
             candidate = (
                 trip.number
@@ -154,6 +175,10 @@ class ProfileCoordinator(DataUpdateCoordinator[dict[date, str]]):
         self.client = client
         self.operations = None
         self.horizon = entry.data.get("horizon", DEFAULT_HORIZON)
+        self.base_interval = self.update_interval
+        self.checked = {}
+        self.deferred = {}
+        self.next_refresh = None
         self.categories = set(entry.data.get("categories", EVENT_TYPES))
         self.store = Store(hass, 1, f"{DOMAIN}.{entry.entry_id}", atomic_writes=True)
         self.cached: dict[date, tuple[Trip, ...]] = {}
@@ -190,6 +215,14 @@ class ProfileCoordinator(DataUpdateCoordinator[dict[date, str]]):
         return ("forward", "reverse") if self.profile.reverse else ("forward",)
 
     async def restore(self) -> None:
+        if isinstance(self.client, TimetableClient):
+            self.client.by_profile[self.profile.profile_id] += 0
+            runtime = self.hass.data.setdefault(DOMAIN, {})
+            await self.client.restore_budget()
+            if "editions" not in runtime:
+                runtime["editions"] = Store(self.hass, 1, f"{DOMAIN}.editions", atomic_writes=True)
+            self.editions = runtime["editions"]
+            await self.client.checkpoint(self.editions, restore=True)
         stored = await self.store.async_load() or {}
         journal_state = stored.get("journal")
         if stored.get("scope") == self.scope:
@@ -213,6 +246,15 @@ class ProfileCoordinator(DataUpdateCoordinator[dict[date, str]]):
                 self.listed_missing = {
                     key: set(ids) for key, ids in stored.get("listed_missing", {}).items()
                 }
+                self.checked = {
+                    date.fromisoformat(k): float(v) for k, v in stored.get("checked", {}).items()
+                }
+                self.deferred = {
+                    date.fromisoformat(k): tuple(v) for k, v in stored.get("deferred", {}).items()
+                }
+                if stored.get("verified_reverse") != self.profile.reverse:
+                    self.checked.clear()
+                    self.deferred.clear()
                 self.far_attempts = stored.get("far_attempts", {})
                 self.scan_pending = {
                     date.fromisoformat(day) for day in stored.get("scan_pending", ())
@@ -433,40 +475,72 @@ class ProfileCoordinator(DataUpdateCoordinator[dict[date, str]]):
             for direction in self.directions
             for anchor in self._anchor_days(day, direction)
         }
-        far = sorted(days[_NEAR_DAYS:], key=lambda day: (attempts.get(day.isoformat(), 0), day))
-        pending_far = next(
-            (
-                day
-                for day in far
-                if any(
-                    self._proof_key(day, direction) in progress
-                    or scan_pending.intersection(self._anchor_days(day, direction))
-                    for direction in self.directions
-                )
-            ),
-            None,
-        )
-        selected_far = [pending_far] if pending_far is not None else []
-        selected_far.extend(day for day in far if day != pending_far)
-        selected_far = selected_far[:_FAR_BATCH]
-        for day in selected_far:
-            attempts[day.isoformat()] = now.timestamp()
-        far_anchors = {
-            anchor
-            for day in selected_far
-            for direction in self.directions
-            for anchor in self._anchor_days(day, direction)
-        }
-        distant = sorted(far_anchors - near)
-        refreshing = near.union(distant)
+        checked = {k: v for k, v in self.checked.items() if k in anchor_days}
+        deferred = {k: v for k, v in self.deferred.items() if k in anchor_days}
+        adaptive = isinstance(self.client, TimetableClient)
+        if adaptive:
+            self.client.expire_before(today)
+        base = self.base_interval.total_seconds()
+
+        def lifetime(day):
+            if day in near:
+                return base
+            return max(base, 43200 if (day - today).days < 7 else 86400)
+
+        def due(day):
+            age = now.timestamp() - checked.get(day, 0)
+            return (
+                not adaptive or day in deferred or day not in cache or not 0 <= age < lifetime(day)
+            )
+
+        def order(day):
+            # Aging prevents a broken board from monopolizing the next round.
+            return (attempts.get(day.isoformat(), 0), day)
+
+        near_queue = sorted((day for day in near if due(day)), key=order if adaptive else None)
+        far = sorted((day for day in anchor_days if day not in near and due(day)), key=order)
+        distant = far[:_FAR_BATCH]
+        if adaptive and far:
+            pending = next(
+                (
+                    d
+                    for d in far
+                    if d in scan_pending and "station_board_unverified" not in deferred.get(d, ())
+                ),
+                None,
+            )
+            if pending is not None:
+                # Alternate first access with cold dates when only one can fit.
+                if int(now.timestamp() // 3600) % 2:
+                    distant = [pending, *[d for d in far if d != pending][: _FAR_BATCH - 1]]
+                elif pending not in distant:
+                    distant[-1] = pending
+        refreshing = set(near_queue + distant)
         for day in anchor_days:
             if day not in refreshing:
                 anchor_status[day] = (
-                    "stale" if day in cache else "partial" if day in partial else "unavailable"
+                    ("stale" if due(day) else "fresh")
+                    if day in cache
+                    else "partial"
+                    if day in partial
+                    else "unavailable"
                 )
+                issues.update(deferred.get(day, ()))
+        touched = set()
 
         async def read_anchor(day: date) -> None:
             result = await self.client.schedule(self.profile, day)
+            touched.add(day)
+            if (
+                "request_budget_exceeded" not in result.issues
+                or "station_board_unverified" not in result.issues
+            ):
+                attempts[day.isoformat()] = now.timestamp()
+            if result.complete:
+                checked[day] = now.timestamp()
+                deferred.pop(day, None)
+            else:
+                deferred[day] = result.issues
             if "candidate_scan_pending" in result.issues:
                 scan_pending.add(day)
             elif result.complete:
@@ -488,16 +562,43 @@ class ProfileCoordinator(DataUpdateCoordinator[dict[date, str]]):
                 else:
                     anchor_status[day] = "unavailable"
 
-        enabled_profiles = sum(
-            entry.disabled_by is None for entry in self.hass.config_entries.async_entries(DOMAIN)
-        )
-        with request_budget(RequestAllowance(32 if enabled_profiles > 1 else 64, "near")):
-            for day in sorted(near):
+        profiles = [
+            entry.entry_id
+            for entry in self.hass.config_entries.async_entries(DOMAIN)
+            if entry.disabled_by is None
+        ]
+
+        def share(phase, limit):
+            if adaptive:
+                participants = profiles
+                if phase == "far":
+                    participants = [
+                        entry.entry_id
+                        for entry in self.hass.config_entries.async_entries(DOMAIN)
+                        if entry.disabled_by is None
+                        and entry.data.get("horizon", DEFAULT_HORIZON) > _NEAR_DAYS
+                    ]
+                allowance = self.client.allowance(
+                    phase,
+                    self.profile.profile_id,
+                    participants,
+                    min(len(self.profile.origins), len(self.profile.destinations)),
+                )
+                if phase == "far" and allowance.board_hours > 12 and distant:
+                    # Continue the oldest wide board before its first page expires.
+                    distant.sort(
+                        key=lambda d: ("station_board_unverified" not in deferred.get(d, ()), d)
+                    )
+                return allowance
+            return RequestAllowance(limit, phase)
+
+        with request_budget(share("near", 64)):
+            for day in near_queue:
                 await read_anchor(day)
-        with request_budget(RequestAllowance(10, "far")):
+        with request_budget(share("far", 10)):
             for day in distant:
                 await read_anchor(day)
-        proof_budget = RequestAllowance(16 if distant else 26)
+        proof_budget = share("proof", 16)
         published = []
         scopes = sorted(
             ((day, direction) for day in days for direction in self.directions),
@@ -509,6 +610,8 @@ class ProfileCoordinator(DataUpdateCoordinator[dict[date, str]]):
         for day, direction in scopes:
             key = self._proof_key(day, direction)
             complete = self._direction_status(day, direction, anchor_status) == "fresh"
+            if not touched.intersection(self._anchor_days(day, direction)) and key not in disputed:
+                continue
             baseline = previous.get(direction, {}).get(day.isoformat(), {})
             records = self._records(day, direction, cache, baseline) if complete else {}
             missing = set(baseline) - set(records) if complete else set()
@@ -541,7 +644,7 @@ class ProfileCoordinator(DataUpdateCoordinator[dict[date, str]]):
                             direction,
                             valid_ids,
                             proof_state,
-                            interval_seconds=self.update_interval.total_seconds(),
+                            interval_seconds=self.base_interval.total_seconds(),
                         )
                     if (
                         proof_budget.remaining != allowance_before
@@ -588,13 +691,15 @@ class ProfileCoordinator(DataUpdateCoordinator[dict[date, str]]):
             issues.add("removal_unverified")
         near_days = days[:_NEAR_DAYS]
         last_sync = self.last_sync
-        if all(
+        if near.intersection(touched) and all(
             self._direction_status(day, direction, anchor_status) == "fresh"
             and self._proof_key(day, direction) not in disputed
             for day in near_days
             for direction in self.directions
         ):
-            last_sync = now.astimezone(UTC)
+            last_sync = datetime.fromtimestamp(min(checked[d] for d in near), UTC)
+        if adaptive:
+            await self.client.checkpoint(self.editions)
         await self._commit(
             {
                 "scope": self.scope,
@@ -613,6 +718,9 @@ class ProfileCoordinator(DataUpdateCoordinator[dict[date, str]]):
                 "listed_missing": {key: sorted(ids) for key, ids in listed.items()},
                 "disputed": sorted(disputed),
                 "far_attempts": attempts,
+                "verified_reverse": self.profile.reverse,
+                "checked": {k.isoformat(): v for k, v in checked.items()},
+                "deferred": {k.isoformat(): v for k, v in deferred.items()},
                 "scan_pending": sorted(day.isoformat() for day in scan_pending),
                 "candidate_scans": self.client.export_scans(self.profile, anchor_days)
                 if isinstance(self.client, TimetableClient)
@@ -627,6 +735,18 @@ class ProfileCoordinator(DataUpdateCoordinator[dict[date, str]]):
         self.disputed, self.removal_progress, self.far_attempts = disputed, progress, attempts
         self.removal_trips, self.listed_missing = retained, listed
         self.scan_pending = scan_pending
+        self.checked, self.deferred = checked, deferred
+        if adaptive:
+            midnight = datetime.combine(today + timedelta(days=1), time.min, KYIV)
+            delay = min(base, max(60, midnight.timestamp() - now.timestamp() + 5))
+            if disputed or len(far) > len(distant) or deferred:
+                delay = min(delay, 3600)
+            for day in checked:
+                remaining = checked[day] + lifetime(day) - now.timestamp()
+                if remaining > 0:
+                    delay = min(delay, max(60, remaining))
+            self.update_interval = timedelta(seconds=delay)
+            self.next_refresh = datetime.now(UTC) + self.update_interval
         coverage = {day: self._daily_status(day) for day in days}
         self.data = coverage
         for event in published:

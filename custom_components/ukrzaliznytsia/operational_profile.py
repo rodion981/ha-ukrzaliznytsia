@@ -365,7 +365,9 @@ class OperationalProfile:
             return "fresh"
         return "stale" if data or self.items else "unavailable"
 
-    def diagnostics(self, now: datetime, number: str | None = None) -> dict:
+    def diagnostics(
+        self, now: datetime, number: str | None = None, *, include_rejections=False
+    ) -> dict:
         snapshot = self.feed.data
         result = self._match_result
         counts = dict.fromkeys(
@@ -414,6 +416,16 @@ class OperationalProfile:
         }
         if isinstance(self.feed, OperationalFeed):
             summary.update(self.feed.request_diagnostics())
+        if include_rejections:
+            summary["relevant_rejections"] = (
+                [
+                    {"train_number": num, "reasons": reasons}
+                    for num, reasons in result.by_number.items()
+                    if num in result.candidate_rejections and set(reasons) - {"no_candidate"}
+                ][:12]
+                if result and state == "matched"
+                else []
+            )
         if number is not None:
             summary["train_number"] = number
             summary["train_in_snapshot"] = bool(

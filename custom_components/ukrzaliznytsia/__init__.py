@@ -23,7 +23,10 @@ def get_client(hass: HomeAssistant) -> TimetableClient:
 
     runtime = hass.data.setdefault(DOMAIN, {})
     if "client" not in runtime:
+        from homeassistant.helpers.storage import Store
+
         runtime["client"] = TimetableClient(async_get_clientsession(hass))
+        runtime["client"].budget_store = Store(hass, 1, f"{DOMAIN}.budget", atomic_writes=True)
     return runtime["client"]
 
 

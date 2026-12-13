@@ -1,5 +1,8 @@
 # Сутності, дії та автоматизації
 
+У 0.3.0-alpha.1 дія `ukrzaliznytsia.get_schedule_diagnostics` приймає один із `device_id` або `profile_id`, опційні `date`, `direction` та `include_candidates` (типово false). Повертає `days`, `anchors`, `deferred_tasks`, `next_cycle`, `shared`. Дія читає пам’ять. Довгий горизонт доступний через `get_departures` і `find_journeys` із датою. [Приклади відповідей і перевірок](PLANNING.md)
+
+
 ## Сутності MVP
 
 Один сервісний пристрій на профіль. Ідентифікатор сутності складається з UUID профілю, напрямку та ключа опису. Назва профілю, станції й налаштування можуть змінюватися незалежно від ID.

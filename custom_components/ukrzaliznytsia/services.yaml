@@ -168,3 +168,25 @@ get_operational_changes:
           min: 1
           max: 100
           mode: box
+
+get_schedule_diagnostics:
+  fields:
+    device_id:
+      selector:
+        device:
+          integration: ukrzaliznytsia
+    profile_id:
+      selector:
+        text:
+    date:
+      selector:
+        date:
+    direction:
+      selector:
+        select:
+          options: [forward, reverse]
+          translation_key: direction
+    include_candidates:
+      default: false
+      selector:
+        boolean:

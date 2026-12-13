@@ -229,10 +229,68 @@ def register_actions(hass: HomeAssistant) -> None:
     async def get_operational_diagnostics(call: ServiceCall) -> dict:
         coordinator = _coordinator(hass, call.data)
         if operations := coordinator.operations:
-            return operations.diagnostics(datetime.now(UTC), call.data.get("train_number"))
+            return operations.diagnostics(
+                datetime.now(UTC), call.data.get("train_number"), include_rejections=True
+            )
         return {"match_state": "disabled"}
 
+    async def get_schedule_diagnostics(call: ServiceCall) -> dict:
+        c = _coordinator(hass, call.data)
+        today = datetime.now(KYIV).date()
+        dates = [today + timedelta(days=i) for i in range(c.horizon)]
+        if "date" in call.data:
+            if call.data["date"] not in dates:
+                raise ServiceValidationError("Date is outside the configured schedule horizon")
+            dates = [call.data["date"]]
+        if "direction" in call.data and call.data["direction"] not in c.directions:
+            raise ServiceValidationError("Direction disabled")
+        directions = [call.data["direction"]] if "direction" in call.data else c.directions
+        rows = []
+        anchors = {}
+        for day in dates:
+            for direction in directions:
+                keys = c._anchor_days(day, direction)
+                status = c.direction_status(day, direction)
+                reasons = {reason for key in keys for reason in c.deferred.get(key, ())}
+                if c._proof_key(day, direction) in c.disputed:
+                    reasons.add("removal_unverified")
+                for key in keys:
+                    if key.isoformat() not in anchors:
+                        anchors[key.isoformat()] = c.client.progress(
+                            c.profile, key, call.data["include_candidates"]
+                        )
+                rows.append(
+                    {
+                        "date": day.isoformat(),
+                        "direction": direction,
+                        "status": status,
+                        "materialized": len(
+                            c.journeys(day, direction, from_time=None, to_time=None)
+                        ),
+                        "anchors": [key.isoformat() for key in keys],
+                        "defer_reasons": sorted(reasons)
+                        or ([] if status == "fresh" else ["awaiting_turn"]),
+                    }
+                )
+        return {
+            "profile_id": c.profile.profile_id,
+            "days": rows,
+            "anchors": anchors,
+            "deferred_tasks": sum(r["status"] != "fresh" for r in rows),
+            "next_cycle": c.next_refresh.isoformat() if c.next_refresh else None,
+            "shared": c.client.metrics(),
+        }
+
     schemas = {
+        "get_schedule_diagnostics": (
+            get_schedule_diagnostics,
+            {
+                **_PROFILE,
+                vol.Optional("date"): cv.date,
+                vol.Optional("direction"): vol.In(("forward", "reverse")),
+                vol.Optional("include_candidates", default=False): cv.boolean,
+            },
+        ),
         "get_operational_diagnostics": (
             get_operational_diagnostics,
             {

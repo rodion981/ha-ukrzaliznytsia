@@ -274,7 +274,7 @@ def test_home_assistant_profile_and_durable_changes(tmp_path):
             assert client.requested == [today + timedelta(days=n) for n in range(7)]
             client.requested.clear()
             await active.async_refresh()
-            assert client.requested == [today + timedelta(days=n) for n in (0, 1, 2, 3, 6, 7, 8, 9)]
+            assert client.requested == [today + timedelta(days=n) for n in (0, 1, 2, 3, 7, 8, 9)]
             assert active.direction_status(today + timedelta(days=8), "reverse") == "fresh"
             # An existing v0.1.2 entry loads without an operational setting, then opts in.
             legacy = {
@@ -337,9 +337,23 @@ def test_home_assistant_profile_and_durable_changes(tmp_path):
                 return_response=True,
             )
             assert diagnostic["match_state"] == "matched"
+            assert diagnostic["relevant_rejections"] == [
+                {"train_number": "6614", "reasons": {"cancellation_requires_complete_schedule": 1}}
+            ]
             assert diagnostic["train_reasons"] == {"cancellation_requires_complete_schedule": 1}
             assert diagnostic["candidate_rejections"][0]["source_trip_id"] == "1"
             assert diagnostic["candidate_rejections"][0]["schedule_status"] == "partial"
+            summary = await hass.services.async_call(
+                DOMAIN,
+                "get_operational_diagnostics",
+                {"profile_id": second.entry_id},
+                blocking=True,
+                return_response=True,
+            )
+            assert summary["relevant_rejections"] == diagnostic["relevant_rejections"]
+            assert "relevant_rejections" not in second.runtime_data.operations.diagnostics(
+                datetime.now(KYIV)
+            )
             client.preview_second = False
             await second.runtime_data.async_refresh()
             await hass.async_block_till_done(wait_background_tasks=True)
@@ -381,6 +395,73 @@ def test_home_assistant_profile_and_durable_changes(tmp_path):
                 await asyncio.gather(refresh, removal)
             assert not path.exists()
             assert not hass.config_entries.async_entries(DOMAIN)
+            # Two isolated Core entries with the real adaptive client and HA Stores.
+            from custom_components.ukrzaliznytsia import get_client
+            from custom_components.ukrzaliznytsia.source_parser import BoardRow, Call, Train
+
+            hass.data[DOMAIN].pop("client")
+            with patch(
+                "homeassistant.helpers.aiohttp_client.async_get_clientsession", return_value=Mock()
+            ):
+                shared = get_client(hass)
+            shared._fetch = AsyncMock(return_value="body")
+
+            def fixture_board(_body, sid, day):
+                return (
+                    BoardRow(
+                        "11", "6614", None, time(8), today, today + timedelta(days=31), "daily"
+                    ),
+                )
+
+            route = Train(
+                "11", "6614", (Call(1, "88", None, time(8)), Call(2, "85", time(9), None))
+            )
+            ids = []
+            with (
+                patch("custom_components.ukrzaliznytsia.client.parse_board", fixture_board),
+                patch("custom_components.ukrzaliznytsia.client.parse_train", return_value=route),
+            ):
+                for name in ("adaptive A", "adaptive B"):
+                    item = ConfigEntry(
+                        domain=DOMAIN,
+                        title=name,
+                        data={"origins": ["88"], "destinations": ["85"], "horizon": 3},
+                        options={},
+                        source="user",
+                        discovery_keys=MappingProxyType({}),
+                        minor_version=1,
+                        subentries_data=None,
+                        unique_id=None,
+                        version=1,
+                    )
+                    await hass.config_entries.async_add(item)
+                    ids.append(item.entry_id)
+                await hass.async_block_till_done(wait_background_tasks=True)
+                assert shared._fetch.await_count == 5
+                for pid in ids:
+
+                    async def inspect(details):
+                        return await hass.services.async_call(
+                            DOMAIN,
+                            "get_schedule_diagnostics",
+                            {
+                                "profile_id": pid,
+                                "date": today.isoformat(),
+                                "include_candidates": details,
+                            },
+                            blocking=True,
+                            return_response=True,
+                        )
+
+                    info = await inspect(False)
+                    assert len(info["days"]) == 2 and len(info["anchors"]) == 2
+                    assert info["days"][0]["materialized"] == 1
+                    assert "candidates" not in info["anchors"][today.isoformat()]
+                    assert (await inspect(True))["anchors"][today.isoformat()]["candidates"][0][
+                        "number"
+                    ] == "6614"
+                    await hass.config_entries.async_remove(pid)
+                assert shared._fetch.await_count == 5
         finally:
             await hass.async_stop(force=True)
 
