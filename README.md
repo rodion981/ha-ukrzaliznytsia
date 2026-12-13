@@ -88,4 +88,6 @@ The verified corridor is Irpin ↔ Sviatoshyn / Kyiv-Pasazhyrskyi on selected da
 
 Report a problem in [GitHub Issues](https://github.com/rodion981/ha-ukrzaliznytsia/issues). Include your Home Assistant and integration versions, the affected station pair and date, and reproduction steps. Remove credentials and private configuration from any logs.
 
+For operational monitoring issues, also include the train number and indicate whether the discrepancy concerns a cancellation or a station-specific arrival forecast.
+
 [Roadmap](ROADMAP.md) · [Changelog](CHANGELOG.md) · [MIT license](LICENSE). The software license does not license third-party timetable content.
