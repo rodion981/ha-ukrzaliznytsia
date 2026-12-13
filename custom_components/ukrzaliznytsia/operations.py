@@ -23,6 +23,10 @@ VEZEMO_URL = "https://uz-vezemo.uz.gov.ua/suburban-delayform"
 FORECAST_TTL = timedelta(minutes=45)
 # Never infer which service day an exceptionally long or unbounded trajectory represents.
 MAX_INFERRED_DELAY = timedelta(hours=6)
+_STOP_POINT_PREFIX = re.compile(r"^\s*з\s*\.\s*п\s*\.\s*")
+_APOSTROPHES = str.maketrans({"’": "'", "‘": "'", "ʼ": "'", "`": "'"})
+_MAX_REJECTIONS_PER_TRAIN = 8
+_MAX_DIAGNOSTIC_TRAINS = 200
 _STATION_ALIASES = {
     "дніпро гол": "дніпро головний",
     "кривий ріг гол": "кривий ріг головний",
@@ -99,11 +103,37 @@ class MatchResult:
     counts: dict[str, int]
     reasons: dict[str, int]
     by_number: dict[str, dict[str, int]]
+    candidate_rejections: dict[str, list[dict]]
 
 
 def _station(value: str | None) -> str:
-    name = " ".join(re.findall(r"[^\W_]+", normalize("NFKC", value or "").casefold()))
+    """Normalize matching keys only. Keep route qualifiers and named prefixes."""
+    text = normalize("NFKC", value or "").casefold().translate(_APOSTROPHES)
+    name = " ".join(re.findall(r"[^\W_]+", _STOP_POINT_PREFIX.sub("", text)))
     return _STATION_ALIASES.get(name, name)
+
+
+def _route_evidence(names, planned_arrival):
+    return {
+        "origin": names[0][:160] if names[0] else None,
+        "destination": names[1][:160] if names[1] else None,
+        "normalized_origin": _station(names[0])[:160],
+        "normalized_destination": _station(names[1])[:160],
+        "planned_arrival": planned_arrival.isoformat() if planned_arrival else None,
+    }
+
+
+def _rejected_candidate(trip, row, reason, partial):
+    first, last = trip.stops[0], trip.stops[-1]
+    return {
+        "instance_id": trip.instance_id,
+        "source_trip_id": trip.source_trip_id,
+        "service_date": trip.service_date.isoformat(),
+        "reason": reason,
+        "schedule_status": "partial" if partial else "complete_snapshot",
+        "schedule": _route_evidence((first.station_name, last.station_name), last.arrival),
+        "operational": _route_evidence((row.origin, row.destination), row.planned_terminal),
+    }
 
 
 def _terminal_matches(label: str, scheduled: str | None, *, has_time: bool) -> bool:
@@ -145,9 +175,7 @@ def _match_reason(row: VezemoObservation, trip: Trip, published: datetime) -> tu
     start, end = trip.stops[0], trip.stops[-1]
     if not (
         _terminal_matches(row.origin, start.station_name, has_time=False)
-        and _terminal_matches(
-            row.destination, end.station_name, has_time=row.planned_terminal is not None
-        )
+        and _route_terminal_matches(row, end.station_name)
     ):
         return "route_mismatch", False
     if row.service_date is not None and row.service_date != trip.service_date:
@@ -180,6 +208,22 @@ def _match_reason(row: VezemoObservation, trip: Trip, published: datetime) -> tu
     if terminal.astimezone(UTC) - start.departure.astimezone(UTC) >= timedelta(days=1):
         return "outside_active_window", False
     return "number_route_terminal_active_window", True
+
+
+def _route_terminal_matches(row: VezemoObservation, scheduled: str | None) -> bool:
+    if _terminal_matches(row.destination, scheduled, has_time=False):
+        return True
+    # A heading without the platform qualifier needs positive evidence from the terminal row.
+    return (
+        row.planned_terminal is not None
+        and _terminal_matches(row.destination, scheduled, has_time=True)
+        and any(
+            detail.terminal
+            and detail.planned_arrival == row.planned_terminal
+            and _terminal_matches(detail.station, scheduled, has_time=False)
+            for detail in row.stop_evidence
+        )
+    )
 
 
 def _terminal_conflict(row, end):
@@ -240,24 +284,37 @@ def match_observations(
     ambiguous_ids = set()
     reasons = Counter()
     by_train = defaultdict(Counter)
+    rejected = {}
     received = snapshot.received_at if now is None else now
     relevant = expired = 0
     matched_rows = []
     active_instances = set()
     cancelled_instances = set()
     numbers_by_instance = {}
+    routes_by_instance = {}
     ambiguous = unmatched = 0
     published = snapshot.published_at.astimezone(UTC)
     for row in snapshot.observations:
 
         def report(reason):
             reasons[reason] += 1
-            if row.number in by_train or len(by_train) < 200:
+            if row.number in by_train or len(by_train) < _MAX_DIAGNOSTIC_TRAINS:
                 by_train[row.number][reason] += 1
+
+        def reject(trip, reason):
+            if row.number in rejected or len(rejected) < _MAX_DIAGNOSTIC_TRAINS:
+                items = rejected.setdefault(row.number, [])
+                if len(items) < _MAX_REJECTIONS_PER_TRAIN:
+                    entry = _rejected_candidate(trip, row, reason, trip.instance_id in partial_only)
+                    if entry not in items:
+                        items.append(entry)
 
         numbered = by_number.get(row.number, {})
         relevant += bool(numbered)
         outcomes = [(trip, *_match_reason(row, trip, published)) for trip in numbered.values()]
+        for trip, reason, valid in outcomes:
+            if not valid:
+                reject(trip, reason)
         candidates = [(trip, reason) for trip, reason, valid in outcomes if valid]
         if len(candidates) != 1:
             ambiguous += len(candidates) > 1
@@ -265,6 +322,8 @@ def match_observations(
             if len(candidates) > 1:
                 report("ambiguous_match")
                 ambiguous_ids.update(trip.instance_id for trip, _ in candidates)
+                for trip, _ in candidates:
+                    reject(trip, "ambiguous_match")
             elif not numbered:
                 report("no_candidate")
             else:
@@ -273,15 +332,18 @@ def match_observations(
             continue
         trip, reason = candidates[0]
         numbers_by_instance[trip.instance_id] = row.number
+        routes_by_instance[trip.instance_id] = (trip, row)
         expires = published + FORECAST_TTL
         if row.status == "cancelled":
             cancelled_instances.add(trip.instance_id)
             terminal = trip.stops[-1].arrival
             if terminal is None or terminal.astimezone(UTC) < published:
                 report("expired_observation")
+                reject(trip, "expired_observation")
                 continue
             if trip.instance_id in partial_only:
                 report("cancellation_requires_complete_schedule")
+                reject(trip, "cancellation_requires_complete_schedule")
                 continue
             expires = min(terminal.astimezone(UTC), published + timedelta(days=2))
         observation = OperationalObservation(
@@ -304,6 +366,7 @@ def match_observations(
             terminal_conflict = _terminal_conflict(row, end)
             if terminal_conflict:
                 report("conflicting_terminal_forecast")
+                reject(trip, "conflicting_terminal_forecast")
                 invalid_keys.add((trip.instance_id, end.sequence))
             for reading in row.stops:
                 if reading.passed or not 0 < reading.delay_minutes <= 360:
@@ -335,6 +398,9 @@ def match_observations(
                 )
             if not matched:
                 report("missing_station_forecast")
+                reject(trip, "missing_station_forecast")
+        if matched and all(item.expires_at <= received for item in matched):
+            reject(trip, "expired_observation")
         matched_rows.append({item.key for item in matched})
         for item in matched:
             if item.expires_at <= received:
@@ -344,13 +410,23 @@ def match_observations(
             if replace(previous, forecast_source=item.forecast_source) != item:
                 invalid_keys.add(item.key)
                 report("conflicting_forecast")
+                reject(trip, "conflicting_forecast")
     conflicts = active_instances & cancelled_instances
     if conflicts:
         reasons["conflicting_status"] += len(conflicts)
         for identifier in conflicts:
             number = numbers_by_instance[identifier]
-            if number in by_train or len(by_train) < 200:
+            if number in by_train or len(by_train) < _MAX_DIAGNOSTIC_TRAINS:
                 by_train[number]["conflicting_status"] += 1
+            if number in rejected or len(rejected) < _MAX_DIAGNOSTIC_TRAINS:
+                entries = rejected.setdefault(number, [])
+                if len(entries) < _MAX_REJECTIONS_PER_TRAIN:
+                    trip, row = routes_by_instance[identifier]
+                    entries.append(
+                        _rejected_candidate(
+                            trip, row, "conflicting_status", identifier in partial_only
+                        )
+                    )
     invalid_instances = conflicts | ambiguous_ids
     accepted = tuple(
         item
@@ -381,4 +457,5 @@ def match_observations(
         },
         dict(reasons),
         {number: dict(values) for number, values in by_train.items()},
+        rejected,
     )

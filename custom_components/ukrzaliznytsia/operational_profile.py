@@ -15,6 +15,7 @@ from homeassistant.helpers.storage import Store
 from homeassistant.util.file import WriteError
 from homeassistant.util.json import load_json
 
+from .client import TimetableClient
 from .const import DOMAIN
 from .operational_feed import OperationalFeed
 from .operations import (
@@ -427,6 +428,24 @@ class OperationalProfile:
                     else {}
                 )
             )
+            summary["candidate_rejections"] = (
+                result.candidate_rejections.get(number, []) if result else []
+            )
+            diagnostics = []
+            if isinstance(client := getattr(self.coordinator, "client", None), TimetableClient):
+                statuses = self.coordinator.anchor_status
+                local_day = now.astimezone(KYIV).date()
+                for offset in range(min(self.coordinator.horizon + 1, 4)):
+                    day = local_day + timedelta(days=offset)
+                    diagnostics.append(
+                        {
+                            "anchor_date": day.isoformat(),
+                            "schedule_status": statuses.get(day, "unavailable"),
+                            "scan_pending": day in self.coordinator.scan_pending,
+                            **client.scan_evidence(self.coordinator.profile, day, number),
+                        }
+                    )
+            summary["plan_scan"] = diagnostics
             profile = self.coordinator.profile
             arrivals = set(profile.destinations)
             if profile.reverse:

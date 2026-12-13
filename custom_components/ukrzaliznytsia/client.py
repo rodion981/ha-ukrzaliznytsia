@@ -215,6 +215,41 @@ class TimetableClient:
             )
         return saved
 
+    def scan_evidence(self, profile: Profile, day: date, number: str) -> dict:
+        """Read bounded local scan evidence without triggering any requests."""
+        anchors = min((profile.origins, profile.destinations), key=len)
+        opposite = profile.destinations if anchors is profile.origins else profile.origins
+        key = (
+            tuple(sorted(anchors)),
+            tuple(sorted(opposite)),
+            day,
+            profile.reverse,
+            anchors is profile.origins,
+        )
+        scan = self._scans.get(key)
+        if scan is None:
+            return {"state": "no_scan", "candidates": []}
+        cutoff = monotonic() - _OBSERVATION_LIFETIME
+        candidates = []
+        for tid, entries in scan.rows.items():
+            if not any(row.number == number for _, row in entries):
+                continue
+            if resolved := scan.resolved.get(tid):
+                trips, issue, observed = resolved
+                if observed < cutoff:
+                    status = "detail_expired"
+                else:
+                    status = issue or ("materialized" if trips else "outside_profile")
+            else:
+                status = "attempted_unresolved" if tid in scan.attempted else "pending"
+            candidates.append({"source_trip_id": tid, "state": status})
+            if len(candidates) == 8:
+                break
+        return {
+            "state": "recorded" if candidates else "not_listed_in_scan",
+            "candidates": candidates,
+        }
+
     def restore_scans(self, profile: Profile, snapshots: list[dict]) -> None:
         """Restore work only for this scope; the next board still validates all rows."""
         from datetime import time

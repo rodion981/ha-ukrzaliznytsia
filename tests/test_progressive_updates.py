@@ -44,6 +44,10 @@ def test_big_board_yields_a_partial_result_then_finishes():
         assert not first.complete and len(first.trips) == 28
         assert first.trips[0].source_trip_id == "69"
         assert "candidate_scan_pending" in first.issues
+        first_evidence = client.scan_evidence(profile, DAY, "6601")
+        assert first_evidence["state"] == "recorded"
+        assert len(first_evidence["candidates"]) == 8
+        assert client.scan_evidence(profile, DAY, "6804")["state"] == "not_listed_in_scan"
         second = await client.schedule(profile, DAY)
         assert not second.complete and len(second.trips) == 56
         third = await client.schedule(profile, DAY)

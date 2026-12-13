@@ -44,7 +44,7 @@ def forecast(delay=30, *, station="СВЯТОШИН", passed=False):
         "6626",
         None,
         "Коростень",
-        "Київ-Пас.",
+        "Київ-Пас. (Приміський)",
         "delayed",
         moment(30).time(),
         moment(30 + delay).time(),

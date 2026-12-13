@@ -338,6 +338,8 @@ def test_home_assistant_profile_and_durable_changes(tmp_path):
             )
             assert diagnostic["match_state"] == "matched"
             assert diagnostic["train_reasons"] == {"cancellation_requires_complete_schedule": 1}
+            assert diagnostic["candidate_rejections"][0]["source_trip_id"] == "1"
+            assert diagnostic["candidate_rejections"][0]["schedule_status"] == "partial"
             client.preview_second = False
             await second.runtime_data.async_refresh()
             await hass.async_block_till_done(wait_background_tasks=True)
