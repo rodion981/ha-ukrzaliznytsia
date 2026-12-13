@@ -18,7 +18,7 @@ from .client import RequestAllowance, TimetableClient, expand_stations, request_
 from .const import DEFAULT_HORIZON, DEFAULT_INTERVAL, DOMAIN, EVENT_TYPES, SOURCE_URL
 from .journal import Journal
 from .model import Profile, StopTime, Trip
-from .planner import plan
+from .planner import merge_groups, plan
 from .source_parser import KYIV
 
 _LOGGER = logging.getLogger(__name__)
@@ -162,15 +162,7 @@ class ProfileCoordinator(DataUpdateCoordinator[dict[date, str]]):
             name=DOMAIN,
             update_interval=timedelta(minutes=entry.data.get("interval_minutes", DEFAULT_INTERVAL)),
         )
-        self.profile = Profile(
-            entry.entry_id,
-            entry.title,
-            expand_stations(entry.data["origins"]),
-            expand_stations(entry.data["destinations"]),
-            entry.data.get("walk_minutes", 0),
-            entry.data.get("buffer_minutes", 0),
-            entry.data.get("reverse", True),
-        )
+        self._set_profile(entry)
         self.entry = entry
         self.client = client
         self.operations = None
@@ -196,6 +188,47 @@ class ProfileCoordinator(DataUpdateCoordinator[dict[date, str]]):
         self._suspended = False
         self.journal: Journal
         self.data = {}
+
+    def _set_profile(self, entry):
+        self._settings = dict(entry.data)
+        self.profile = Profile(
+            entry.entry_id,
+            entry.title,
+            expand_stations(entry.data["origins"]),
+            expand_stations(entry.data["destinations"]),
+            entry.data.get("walk_minutes", 0),
+            entry.data.get("buffer_minutes", 0),
+            entry.data.get("reverse", True),
+            entry.data.get("station_walk_minutes", {}),
+            entry.data.get("board_primary", "reachable_first"),
+        )
+
+    def update_local_settings(self, entry):
+        local = {
+            "walk_minutes",
+            "station_walk_minutes",
+            "buffer_minutes",
+            "board_primary",
+            "station_names",
+        }
+        defaults = {
+            "reverse": True,
+            "categories": list(EVENT_TYPES),
+            "horizon": DEFAULT_HORIZON,
+            "interval_minutes": DEFAULT_INTERVAL,
+            "operational_monitoring": False,
+            "name": self.profile.name,
+        }
+        changed = {
+            k
+            for k in self._settings.keys() | entry.data.keys()
+            if self._settings.get(k, defaults.get(k)) != entry.data.get(k, defaults.get(k))
+        }
+        if entry.title != self.profile.name or not changed <= local:
+            return False
+        self._set_profile(entry)
+        self.async_update_listeners()
+        return True
 
     @property
     def signal(self) -> str:
@@ -342,7 +375,9 @@ class ProfileCoordinator(DataUpdateCoordinator[dict[date, str]]):
             key=("fresh", "stale", "partial", "unavailable").index,
         )
 
-    def journeys(self, day: date, direction: str, *, snapshot=None, operational=False, **filters):
+    def journeys(
+        self, day: date, direction: str, *, snapshot=None, operational=False, as_of=None, **filters
+    ):
         # Boarding on the non-anchor side may precede an anchor stop after midnight.
         primary = self.cached if snapshot is None else snapshot
         trips = {}
@@ -363,7 +398,7 @@ class ProfileCoordinator(DataUpdateCoordinator[dict[date, str]]):
         if self.entry.data.get("to_time") and "to_time" not in filters:
             filters["to_time"] = time.fromisoformat(self.entry.data["to_time"])
         if operational and self.operations is not None:
-            now = datetime.now(UTC)
+            now = as_of or filters.get("ready_at") or datetime.now(UTC)
             filters["excluded"] = filters.get(
                 "excluded", frozenset()
             ) | self.operations.cancellations(trips.values(), now)
@@ -420,11 +455,23 @@ class ProfileCoordinator(DataUpdateCoordinator[dict[date, str]]):
         limit = self.horizon
         if deadline := filters.get("arrive_by_datetime"):
             limit = min(limit, (deadline.astimezone(KYIV).date() - now.date()).days + 1)
+        combined = []
+        sort = filters.get("sort", "departure")
+        across = filters.pop("search_scope", "first_day") == "horizon"
+        scheduled = filters.pop("scheduled", False)
         for offset in range(limit):
             day = now.date() + timedelta(days=offset)
-            groups = self.journeys(day, direction, ready_at=now, operational=True, **filters)
+            if scheduled:
+                groups = self.journeys(day, direction, depart_after=now, **filters)
+            else:
+                groups = self.journeys(day, direction, ready_at=now, operational=True, **filters)
             if groups:
-                return day, groups
+                if not across:
+                    return day, groups
+                combined.extend(groups)
+        if combined:
+            ranked = merge_groups(combined, self.profile, direction, sort)
+            return ranked[0].recommended.boarding.departure.date(), ranked
         return now.date(), ()
 
     def search_status(self, start: date, stop: date, direction: str) -> str:

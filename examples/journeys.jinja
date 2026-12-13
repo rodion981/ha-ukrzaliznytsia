@@ -1,0 +1,30 @@
+{% set ids = integration_entities('ukrzaliznytsia') | map('config_entry_id') | reject('none') | unique | list %}
+{% for pid in ids %}
+# {{ config_entry_attr(pid, 'title') }}. Виконуйте блоки окремо.
+{% for direction in ['forward', 'reverse'] %}
+{% for mode in ['next_scheduled','next_reachable','earliest_arrival'] %}
+---
+action: ukrzaliznytsia.{{ 'get_departures' if mode == 'next_scheduled' else 'find_journeys' }}
+data:
+  profile_id: "{{ pid }}"
+  direction: {{ direction }}
+  mode: {{ mode }}
+  include_boarding_options: true
+{% endfor %}
+---
+action: ukrzaliznytsia.get_departures
+data:
+  profile_id: "{{ pid }}"
+  direction: {{ direction }}
+  include_boarding_options: true
+  limit: 50
+{% endfor %}
+---
+action: ukrzaliznytsia.get_schedule_diagnostics
+data:
+  profile_id: "{{ pid }}"
+---
+action: ukrzaliznytsia.get_operational_diagnostics
+data:
+  profile_id: "{{ pid }}"
+{% endfor %}

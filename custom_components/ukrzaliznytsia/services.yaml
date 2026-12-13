@@ -26,8 +26,12 @@ get_departures:
       default: all
       selector:
         select:
-          options: [all, first, last]
+          options: [all, first, last, next_scheduled]
           translation_key: mode
+    include_boarding_options:
+      default: false
+      selector:
+        boolean:
     limit:
       default: 10
       selector:
@@ -65,6 +69,23 @@ find_journeys:
     arrive_by_datetime:
       selector:
         text:
+    mode:
+      selector:
+        select:
+          options: [next_reachable, earliest_arrival]
+          translation_key: journey_mode
+    search_scope:
+      selector:
+        select:
+          options: [first_day, horizon]
+          translation_key: search_scope
+    station_walk_minutes:
+      selector:
+        object:
+    include_boarding_options:
+      default: false
+      selector:
+        boolean:
     sort:
       default: departure
       selector:

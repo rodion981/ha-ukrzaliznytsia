@@ -1,7 +1,9 @@
 """Independent timetable domain objects."""
 
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, field
 from datetime import date, datetime
+from types import MappingProxyType
 
 
 @dataclass(frozen=True)
@@ -36,6 +38,24 @@ class Profile:
     walk_minutes: int = 0
     buffer_minutes: int = 0
     reverse: bool = True
+    station_walk_minutes: Mapping[str, int] = field(default_factory=dict, hash=False)
+    board_primary: str = "reachable_first"
+
+    def __post_init__(self):
+        if any(
+            type(v) is not int or not 0 <= v <= 1440 for v in self.station_walk_minutes.values()
+        ):
+            raise ValueError("Invalid station walking time")
+        object.__setattr__(
+            self, "station_walk_minutes", MappingProxyType(dict(self.station_walk_minutes))
+        )
+
+    def walking_minutes(self, station, walk_minutes=None, station_walk_minutes=None):
+        if station_walk_minutes is not None and station in station_walk_minutes:
+            return station_walk_minutes[station]
+        if walk_minutes is not None:
+            return walk_minutes
+        return self.station_walk_minutes.get(station, self.walk_minutes)
 
 
 @dataclass(frozen=True)

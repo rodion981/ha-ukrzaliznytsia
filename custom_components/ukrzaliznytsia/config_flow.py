@@ -24,6 +24,13 @@ def _settings(defaults):
             ),
             vol.Required("reverse", default=defaults.get("reverse", True)): bool,
             vol.Optional(
+                "board_primary", default=defaults.get("board_primary", "scheduled")
+            ): selector.SelectSelector(
+                selector.SelectSelectorConfig(
+                    options=["scheduled", "reachable_first"], translation_key="board_primary"
+                )
+            ),
+            vol.Optional(
                 "operational_monitoring", default=defaults.get("operational_monitoring", False)
             ): bool,
             vol.Required("horizon", default=defaults.get("horizon", DEFAULT_HORIZON)): vol.All(
@@ -89,7 +96,7 @@ class _ProfileFlow:
         errors = {}
         for key, options in (("origins", self._origins), ("destinations", self._destinations)):
             for value in defaults.get(key, []):
-                options.setdefault(value, value)
+                options.setdefault(value, defaults.get("station_names", {}).get(value, value))
         if user_input is not None:
             if not user_input["origins"] or not user_input["destinations"]:
                 errors["base"] = "no_stations"
@@ -148,9 +155,43 @@ class _ProfileFlow:
                     if key not in user_input:
                         data.pop(key, None)
                 data["name"] = data["name"].strip()
+                ids = set(expand_stations(data["origins"])) | set(
+                    expand_stations(data["destinations"])
+                )
+                data["station_walk_minutes"] = {
+                    key: value
+                    for key, value in data.get("station_walk_minutes", {}).items()
+                    if key in ids
+                }
+                if hasattr(self, "_origins"):
+                    names = {**data.get("station_names", {}), **self._origins, **self._destinations}
+                    data["station_names"] = {
+                        key: value
+                        for key, value in names.items()
+                        if key in ids or key in data["origins"] or key in data["destinations"]
+                    }
+                if "board_primary" not in user_input and "board_primary" not in data:
+                    data["board_primary"] = (
+                        "reachable_first"
+                        if any(
+                            len(expand_stations(data[key])) > 1
+                            for key in ("origins", "destinations")
+                        )
+                        else "scheduled"
+                    )
                 return await self._finish(data)
+        defaults = user_input or self._defaults()
+        if "board_primary" not in defaults and getattr(self, "_selection", None):
+            defaults["board_primary"] = (
+                "reachable_first"
+                if any(
+                    len(expand_stations(self._selection[key])) > 1
+                    for key in ("origins", "destinations")
+                )
+                else "scheduled"
+            )
         return self.async_show_form(
-            step_id="settings", data_schema=_settings(user_input or self._defaults()), errors=errors
+            step_id="settings", data_schema=_settings(defaults), errors=errors
         )
 
 
@@ -170,7 +211,9 @@ class UkrzaliznytsiaConfigFlow(_ProfileFlow, config_entries.ConfigFlow, domain=D
 
 class UkrzaliznytsiaOptionsFlow(_ProfileFlow, config_entries.OptionsFlow):
     async def async_step_init(self, user_input=None):
-        return self.async_show_menu(step_id="init", menu_options=["preferences", "station_search"])
+        return self.async_show_menu(
+            step_id="init", menu_options=["preferences", "station_search", "station_walk"]
+        )
 
     async def async_step_preferences(self, user_input=None):
         defaults = self._defaults()
@@ -179,6 +222,93 @@ class UkrzaliznytsiaOptionsFlow(_ProfileFlow, config_entries.OptionsFlow):
 
     async def async_step_station_search(self, user_input=None):
         return await self._search(user_input)
+
+    def _station_names(self, data):
+        names = dict(data.get("station_names", {}))
+        runtime = getattr(self.config_entry, "runtime_data", None)
+        if runtime:
+            for cache in (runtime.cached, runtime.partial):
+                for trips in cache.values():
+                    for trip in trips:
+                        for stop in trip.stops:
+                            if (
+                                stop.station_name
+                                and names.get(stop.station_id, stop.station_id) == stop.station_id
+                            ):
+                                names[stop.station_id] = stop.station_name
+        return names
+
+    async def async_step_station_walk(self, user_input=None):
+        data = self._defaults()
+        stations = tuple(
+            dict.fromkeys(
+                (*expand_stations(data["origins"]), *expand_stations(data["destinations"]))
+            )
+        )
+        if user_input is not None:
+            if user_input["station"] in stations:
+                self._walk_station = user_input["station"]
+                return await self.async_step_station_walk_edit()
+        names = self._station_names(data)
+        return self.async_show_form(
+            step_id="station_walk",
+            data_schema=vol.Schema(
+                {
+                    vol.Required("station"): selector.SelectSelector(
+                        selector.SelectSelectorConfig(
+                            options=[
+                                selector.SelectOptionDict(
+                                    value=station,
+                                    label=f"{names.get(station, station)} ({station})"
+                                    if names.get(station, station) != station
+                                    else station,
+                                )
+                                for station in stations
+                            ],
+                            mode=selector.SelectSelectorMode.DROPDOWN,
+                        )
+                    )
+                }
+            ),
+        )
+
+    async def async_step_station_walk_edit(self, user_input=None):
+        data = self._defaults()
+        station = self._walk_station
+        walks = dict(data.get("station_walk_minutes", {}))
+        errors = {}
+        if user_input is not None:
+            value = user_input.get("minutes")
+            if not user_input.get("use_default") and (
+                type(value) is not int or not 0 <= value <= 1440
+            ):
+                errors["base"] = "invalid_walk_minutes"
+            else:
+                if user_input.get("use_default"):
+                    walks.pop(station, None)
+                else:
+                    walks[station] = value
+                data["station_walk_minutes"] = walks
+                return await self._finish(data)
+        walk = walks.get(station, data.get("walk_minutes", 0))
+        buffer = data.get("buffer_minutes", 0)
+        return self.async_show_form(
+            step_id="station_walk_edit",
+            errors=errors,
+            description_placeholders={
+                "station": self._station_names(data).get(station, station),
+                "station_id": station,
+                "walk": str(walk),
+                "buffer": str(buffer),
+                "total": str(walk + buffer),
+            },
+            data_schema=vol.Schema(
+                {
+                    vol.Required("use_default", default=station not in walks): bool,
+                    vol.Required("minutes", default=walk): vol.All(int, vol.Range(min=0, max=1440)),
+                }
+            ),
+        )
 
     async def _finish(self, data):
         self.hass.config_entries.async_update_entry(

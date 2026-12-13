@@ -5,8 +5,11 @@ from datetime import UTC, datetime, timedelta
 from homeassistant.components.sensor import SensorDeviceClass, SensorEntity, SensorEntityDescription
 from homeassistant.const import EntityCategory
 from homeassistant.core import callback
+from homeassistant.helpers.event import async_call_later
 
+from .boarding import boarding_options, option_fields
 from .entity import ProfileEntity
+from .planner import leave_at, merge_groups
 from .source_parser import KYIV
 
 _DIRECTIONAL = (
@@ -69,74 +72,81 @@ async def async_setup_entry(hass, entry, async_add_entities):
 
 def _departure_board(coordinator, direction, now):
     """Return future scheduled departures and the quality of the dates searched."""
-    rows = []
-    seen = set()
+    profile = coordinator.profile
     today = now.astimezone(KYIV).date()
-    threshold = now.astimezone(UTC)
-    walk = coordinator.profile.walk_minutes + coordinator.profile.buffer_minutes
+    instant = now.astimezone(UTC)
     operations = coordinator.operations
+    groups = []
+    future = set()
     for offset in range(coordinator.horizon):
         day = today + timedelta(days=offset)
-        daily = []
-        # This is a station board. The card, not the journey planner, applies walking time.
+        overnight = False
         for group in coordinator.journeys(day, direction):
-            if group.trip.instance_id in seen:
-                continue
-            selected = next(
-                (
-                    leg
-                    for leg in group.journeys
-                    if leg.boarding.departure.astimezone(UTC) >= threshold
-                ),
-                None,
-            )
-            if selected is None:
-                continue
-            boarding = selected.boarding
-            options = {}
-            for leg in group.journeys:
-                if leg.boarding.sequence == boarding.sequence:
-                    stop = leg.arrival
-                    option = {
-                        "station_id": stop.station_id,
-                        "station": stop.station_name or stop.station_id,
-                        "arrival_time": stop.arrival.isoformat(),
-                    }
-                    if operations and (
-                        arrival := operations.observations_for(group.trip, stop, now)
-                    ):
-                        option.update(arrival.attributes(now))
-                    options.setdefault((stop.station_id, stop.arrival.isoformat()), option)
-            seen.add(group.trip.instance_id)
-            row = {
-                "line": group.trip.number,
-                "destination": selected.arrival.station_name or selected.arrival.station_id,
-                "planned_departure": boarding.departure.isoformat(),
-                "type": "suburban",
-                "boarding_station": boarding.station_name or boarding.station_id,
-                "arrival_time": selected.arrival.arrival.isoformat(),
-                "arrival_options": list(options.values()),
-                "instance_id": group.trip.instance_id,
-                "walking_time": walk,
-            }
-            if operations and (
-                update := operations.observations_for(group.trip, selected.arrival, now)
-            ):
-                details = update.attributes(now)
-                row["operational_status"] = details["operational_status"]
-                if details["operational_status"] == "cancelled":
-                    row["cancelled"] = True
-                elif details["expected_arrival"]:
-                    row["expected_arrival"] = details["expected_arrival"]
-            if operations and (
-                note := _arrival_note(options.values(), coordinator.hass.config.language)
-            ):
-                row["notes"] = [note]
-            daily.append((boarding.departure.astimezone(UTC), group.trip.instance_id, row))
-        rows.extend(row for _, _, row in sorted(daily))
-        if len(rows) >= _BOARD_LIMIT:
+            if any(leg.boarding.departure.astimezone(UTC) >= instant for leg in group.journeys):
+                groups.append(group)
+                future.add(group.trip.instance_id)
+                overnight |= any(s.departure and s.departure.date() > day for s in group.trip.stops)
+        if len(future) >= _BOARD_LIMIT and not overnight:
             break
-    return rows[:_BOARD_LIMIT], coordinator.search_status(today, day, direction)
+    rows = []
+    for group in merge_groups(groups, profile, direction, "departure"):
+        legs = [leg for leg in group.journeys if leg.boarding.departure.astimezone(UTC) >= instant]
+        selected = legs[0]
+        if profile.board_primary == "reachable_first":
+            selected = next(
+                (leg for leg in legs if leave_at(profile, leg.boarding).astimezone(UTC) >= instant),
+                selected,
+            )
+        rows.append(
+            (selected.boarding.departure.astimezone(UTC), group.trip.instance_id, group, selected)
+        )
+    result = []
+    for _, _, group, selected in sorted(rows, key=lambda row: row[:2])[:_BOARD_LIMIT]:
+        options = boarding_options(group, profile, operations, now)
+        primary = next(o for o in options if o["sequence"] == selected.boarding.sequence)
+        arrival = next(
+            a for a in primary["arrival_options"] if a["sequence"] == selected.arrival.sequence
+        )
+        legacy = [
+            {k: v for k, v in a.items() if k != "sequence"} for a in primary["arrival_options"]
+        ]
+        row = {
+            "line": group.trip.number,
+            "destination": arrival["station"],
+            "planned_departure": primary["planned_departure"],
+            "type": "suburban",
+            "boarding_station": primary["station"],
+            "arrival_time": arrival["arrival_time"],
+            "arrival_options": legacy,
+            "instance_id": group.trip.instance_id,
+            "walking_time": primary["walking_time"],
+        }
+        origins = profile.origins if direction == "forward" else profile.destinations
+        if len(origins) > 1 or len(options) > 1 or profile.station_walk_minutes:
+            row.update(
+                option_fields(options, selected, limit=32),
+                stop=primary["station"],
+                boarding_station_id=primary["station_id"],
+                leave_at=primary["leave_at"],
+                reachable=primary["reachable"],
+                available=primary["available"],
+            )
+        if "operational_status" in arrival:
+            row["operational_status"] = arrival["operational_status"]
+            if arrival["operational_status"] == "cancelled":
+                row["cancelled"] = True
+            elif arrival.get("expected_arrival"):
+                row["expected_arrival"] = arrival["expected_arrival"]
+        notes = []
+        if len(origins) > 1:
+            label = "Посадка" if coordinator.hass.config.language == "uk" else "Board at"
+            notes.append(f"{label} {primary['station']}")
+        if operations and (note := _arrival_note(legacy, coordinator.hass.config.language)):
+            notes.append(note)
+        if notes:
+            row["notes"] = [" · ".join(notes)]
+        result.append(row)
+    return result, coordinator.search_status(today, day, direction)
 
 
 def _arrival_note(options, language):
@@ -159,9 +169,38 @@ class DepartureBoardSensor(ProfileEntity, SensorEntity):
 
     def __init__(self, coordinator, description, direction):
         super().__init__(coordinator, description, direction)
+        self._cancel_boundary = None
         self._departures, self._schedule_status = _departure_board(
             coordinator, direction, datetime.now(KYIV)
         )
+
+    async def async_added_to_hass(self):
+        await super().async_added_to_hass()
+        self.async_on_remove(self._clear_boundary)
+        self._schedule_boundary()
+
+    @callback
+    def _clear_boundary(self):
+        if self._cancel_boundary:
+            self._cancel_boundary()
+            self._cancel_boundary = None
+
+    @callback
+    def _schedule_boundary(self):
+        # A card with hide_unreachable must switch before the next minute tick.
+        self._clear_boundary()
+        now = datetime.now(UTC)
+        boundaries = [
+            datetime.fromisoformat(row[field])
+            for row in self._departures
+            for field in ("leave_at", "planned_departure")
+            if field in row
+        ]
+        delay = min(
+            ((point - now).total_seconds() for point in boundaries if point >= now), default=60
+        )
+        if delay < 60:
+            self._cancel_boundary = async_call_later(self.hass, delay + 0.01, self._tick)
 
     @property
     def available(self):
@@ -189,6 +228,7 @@ class DepartureBoardSensor(ProfileEntity, SensorEntity):
         self._departures, self._schedule_status = _departure_board(
             self.coordinator, self.direction, datetime.now(KYIV)
         )
+        self._schedule_boundary()
         super()._handle_coordinator_update()
 
     @callback

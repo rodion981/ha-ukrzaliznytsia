@@ -28,10 +28,12 @@
           "from_time": "Window start (HH:MM, optional)",
           "to_time": "Window end (HH:MM, optional)",
           "categories": "Change categories",
-          "operational_monitoring": "Enable operational monitoring (UZ Vezemo)"
+          "operational_monitoring": "Enable operational monitoring (UZ Vezemo)",
+          "board_primary": "Primary boarding on the board"
         },
         "data_description": {
-          "operational_monitoring": "Periodically read the public departure status board. Planned schedules remain available when this option is off."
+          "operational_monitoring": "Periodically read the public departure status board. Planned schedules remain available when this option is off.",
+          "board_primary": "For multiple stations, reachable boarding is recommended even when walk times are equal."
         }
       }
     },
@@ -63,10 +65,12 @@
           "from_time": "Window start (HH:MM, optional)",
           "to_time": "Window end (HH:MM, optional)",
           "categories": "Change categories",
-          "operational_monitoring": "Enable operational monitoring (UZ Vezemo)"
+          "operational_monitoring": "Enable operational monitoring (UZ Vezemo)",
+          "board_primary": "Primary boarding on the board"
         },
         "data_description": {
-          "operational_monitoring": "Periodically read the public departure status board. Planned schedules remain available when this option is off."
+          "operational_monitoring": "Periodically read the public departure status board. Planned schedules remain available when this option is off.",
+          "board_primary": "For multiple stations, reachable boarding is recommended even when walk times are equal."
         }
       },
       "station_search": {
@@ -81,7 +85,23 @@
         "title": "Profile settings",
         "menu_options": {
           "preferences": "Edit preferences",
-          "station_search": "Edit stations"
+          "station_search": "Edit stations",
+          "station_walk": "Station walk times"
+        }
+      },
+      "station_walk": {
+        "title": "Station walk times",
+        "description": "Select a station from either group. IDs are shown when names are unavailable.",
+        "data": {
+          "station": "Station"
+        }
+      },
+      "station_walk_edit": {
+        "title": "Station walk time",
+        "description": "Station: {station} (ID {station_id}). Walk: {walk} min, buffer: {buffer} min, total: {total} min.",
+        "data": {
+          "use_default": "Use general walk time",
+          "minutes": "Walk to station (minutes)"
         }
       }
     },
@@ -89,7 +109,8 @@
       "cannot_connect": "Could not load station search results.",
       "no_stations": "Select at least one station for each side.",
       "overlapping_stations": "Origin and destination groups overlap.",
-      "invalid_settings": "Enter a name and valid local times in HH:MM format."
+      "invalid_settings": "Enter a name and valid local times in HH:MM format.",
+      "invalid_walk_minutes": "Enter a whole number from 0 to 1440."
     }
   },
   "selector": {
@@ -118,7 +139,8 @@
       "options": {
         "all": "All",
         "first": "First",
-        "last": "Last"
+        "last": "Last",
+        "next_scheduled": "Next scheduled"
       }
     },
     "sort": {
@@ -133,6 +155,24 @@
         "train_delayed": "Arrival delay reported",
         "train_delay_changed": "Arrival delay changed",
         "train_cancelled": "Train cancelled"
+      }
+    },
+    "board_primary": {
+      "options": {
+        "scheduled": "Scheduled boarding",
+        "reachable_first": "Reachable boarding first (recommended)"
+      }
+    },
+    "journey_mode": {
+      "options": {
+        "next_reachable": "Next reachable",
+        "earliest_arrival": "Earliest arrival"
+      }
+    },
+    "search_scope": {
+      "options": {
+        "first_day": "First day with results",
+        "horizon": "Entire horizon"
       }
     }
   },
@@ -262,6 +302,9 @@
         },
         "mode": {
           "name": "Mode"
+        },
+        "include_boarding_options": {
+          "name": "Include boarding options"
         }
       }
     },
@@ -309,6 +352,19 @@
         "arrive_by_datetime": {
           "name": "Arrive by (date and time)",
           "description": "An ISO 8601 deadline with a UTC offset, for example 2026-12-13T00:20:00+02:00."
+        },
+        "include_boarding_options": {
+          "name": "Include boarding options"
+        },
+        "mode": {
+          "name": "Search mode"
+        },
+        "search_scope": {
+          "name": "Search scope"
+        },
+        "station_walk_minutes": {
+          "name": "Walk times by station ID",
+          "description": "Object mapping station IDs to minutes."
         }
       }
     },

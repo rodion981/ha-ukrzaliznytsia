@@ -6,7 +6,7 @@ Unofficial integration for planning Ukrainian suburban rail commutes and monitor
 
 **Public preview · Home Assistant 2026.12.0 or later**
 
-**0.3.0-alpha.1 for field testing.** Start with three days or select 7, 14 or 30. The integration fills later dates gradually and retries incomplete work roughly hourly. Back up HA before upgrading and keep existing entries. [Migration, YAML and replay results](PLANNING.md)
+**0.4.0-alpha.1** adds per-station walking times, reachable boarding selection and earliest arrival across midnight. Back up HA and keep existing profiles. [Setup, action examples, field test and rollback](JOURNEYS.md) · [Adaptive timetable scans](PLANNING.md)
 
 The shared rolling budget is 90 requests per hour, including at most 64 for near dates and 10 for distant dates. Completed near dates follow the configured interval. Later dates use at least 12 or 24 hours. Each date needs its own verified board. Check `days` and the referenced `anchors` in the diagnostics response. Set `include_candidates: true` for row evidence. Operational diagnostics without a train number now show up to 12 relevant rejections.
 
@@ -26,14 +26,14 @@ The shared rolling budget is 90 requests per hour, including at most 64 for near
 Home Assistant 2026.12 uses the built-in Marketplace, which replaced HACS and reads the same repository format.
 
 1. Open **Settings → Marketplace → Add from link** and enter `https://github.com/rodion981/ha-ukrzaliznytsia`. Connect GitHub in the Marketplace if prompted. Select **Integration** if asked.
-2. Open the repository, choose **⋮ → Install another version**, and select `v0.3.0-alpha.1`.
+2. Open the repository, choose **⋮ → Install another version**, and select `v0.4.0-alpha.1`.
 3. Install and restart Home Assistant. Go to **Settings → Devices & services → Add integration**, search for **Ukrzaliznytsia**, and create a profile.
 
 The [legacy HACS link](https://my.home-assistant.io/redirect/hacs_repository/?owner=rodion981&repository=ha-ukrzaliznytsia&category=integration) opens Marketplace on supported Home Assistant versions.
 
 ### Manual installation
 
-Download the [source archive for v0.3.0-alpha.1](https://github.com/rodion981/ha-ukrzaliznytsia/archive/refs/tags/v0.3.0-alpha.1.zip). Copy the entire `custom_components/ukrzaliznytsia` directory into `<HA configuration>/custom_components/`, restart, and add the integration from **Devices & services**. No YAML configuration is required.
+Download the [source archive for v0.4.0-alpha.1](https://github.com/rodion981/ha-ukrzaliznytsia/archive/refs/tags/v0.4.0-alpha.1.zip). Copy the entire `custom_components/ukrzaliznytsia` directory into `<HA configuration>/custom_components/`, restart, and add the integration from **Devices & services**. No YAML configuration is required.
 
 ### Update
 
@@ -85,7 +85,7 @@ fields:
   stop: boarding_station
 ```
 
-The first example uses automatic detection. The second maps the boarding stop, which is visible in the hero when enabled. Each board shows up to eight trains from the cached timetable, with the earliest upcoming boarding per train. Leave `walking_time` unset to use the profile's walk time plus departure buffer. The card checks reachability for the displayed boarding. Use `find_journeys` to check a later boarding stop. Arrival forecasts are shown as notes in the list, which is why both examples disable the hero. Arrival options and `schedule_status` are available on the sensor.
+Boards show up to eight trains. Choose `reachable_first` for multiple boarding stations. Leave card `walking_time` unset. With `show_hero: false`, row notes show the boarding station and any arrival forecast. Request complete alternatives with `include_boarding_options: true`.
 
 ## Limits and issue reports
 
