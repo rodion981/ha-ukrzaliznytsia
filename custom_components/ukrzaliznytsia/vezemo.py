@@ -45,6 +45,16 @@ class VezemoStop:
 
 
 @dataclass(frozen=True)
+class VezemoStopEvidence:
+    station: str
+    planned_arrival: time | None
+    expected_arrival: time | None
+    delay_minutes: int | None
+    passed: bool
+    terminal: bool
+
+
+@dataclass(frozen=True)
 class VezemoObservation:
     number: str
     service_date: date | None
@@ -55,6 +65,7 @@ class VezemoObservation:
     expected_terminal: time | None = None
     terminal_delay: int | None = None
     stops: tuple[VezemoStop, ...] = ()
+    stop_evidence: tuple[VezemoStopEvidence, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -143,7 +154,7 @@ def _delay(value: str) -> int | None:
     return minutes if match[1] == "+" else -minutes
 
 
-def _stop(row: Tag) -> VezemoStop | None:
+def _stop(row: Tag) -> VezemoStopEvidence:
     cells = row.find_all("td", recursive=False)
     if len(cells) != 8 or not all(
         row.select_one(f".delay-detail__{key}") for key in ("station", "dev", "fc", "sched")
@@ -155,15 +166,26 @@ def _stop(row: Tag) -> VezemoStop | None:
     delay = _delay(_text(row.select_one(".delay-detail__dev")))
     expected = _clock(_text(row.select_one(".delay-detail__fc")))
     planned = _clock(_text(row.select_one(".delay-detail__sched")))
+    classes = row.get("class", [])
+    return VezemoStopEvidence(
+        station,
+        planned,
+        expected,
+        delay,
+        "delay-row__detail--passed" in classes,
+        "delay-row__detail--last" in classes,
+    )
+
+
+def _positive_stop(detail: VezemoStopEvidence) -> VezemoStop | None:
+    planned, expected, delay = detail.planned_arrival, detail.expected_arrival, detail.delay_minutes
     if delay is None or delay <= 0 or expected is None or planned is None:
         return None
     expected_minutes = expected.hour * 60 + expected.minute
     planned_minutes = planned.hour * 60 + planned.minute
     if (expected_minutes - planned_minutes) % 1440 != delay % 1440:
         return None
-    return VezemoStop(
-        station, planned, expected, delay, "delay-row__detail--passed" in row.get("class", [])
-    )
+    return VezemoStop(detail.station, planned, expected, delay, detail.passed)
 
 
 def parse_vezemo(html: str, received_at: datetime) -> VezemoSnapshot:
@@ -211,13 +233,14 @@ def parse_vezemo(html: str, received_at: datetime) -> VezemoSnapshot:
             observations.append(
                 VezemoObservation(number, service_day, origin, destination, "cancelled")
             )
-        elif status == "В дорозі" and ((delay is not None and delay > 0) or any(details)):
+        elif status == "В дорозі":
+            forecasts = tuple(stop for detail in details if (stop := _positive_stop(detail)))
             if delay and planned is not None and expected is not None:
                 planned_minutes = planned.hour * 60 + planned.minute
                 expected_minutes = expected.hour * 60 + expected.minute
                 if (expected_minutes - planned_minutes) % 1440 != delay % 1440:
                     planned = expected = delay = None
-            if not delay and not any(details):
+            if not delay and not forecasts:
                 return
             observations.append(
                 VezemoObservation(
@@ -229,7 +252,8 @@ def parse_vezemo(html: str, received_at: datetime) -> VezemoSnapshot:
                     planned,
                     expected,
                     delay,
-                    tuple(stop for stop in details if stop is not None),
+                    forecasts,
+                    tuple(details),
                 )
             )
 

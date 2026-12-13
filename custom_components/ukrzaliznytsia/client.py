@@ -8,7 +8,7 @@ from collections import deque
 from collections.abc import Callable, Coroutine, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from datetime import UTC, date, datetime
 from email.utils import parsedate_to_datetime
 from itertools import islice
@@ -45,6 +45,7 @@ _CITY_EXPRESS = re.compile(r"[АБAB]\d{2}(?:\s*\([\d/]+\))?")
 _DETAIL_BATCH = 28
 _PAIR_BATCH = 6
 _OBSERVATION_LIFETIME = 72 * 3600
+_COMPLETE_REVALIDATE = 6 * 3600
 
 
 @dataclass(frozen=True)
@@ -91,6 +92,7 @@ class CandidateScan:
     resolved: dict[str, tuple[tuple[Trip, ...], str | None, float]] = field(default_factory=dict)
     priority: set[str] = field(default_factory=set)
     attempted: dict[str, float] = field(default_factory=dict)
+    completed_at: float | None = None
 
 
 def _retry_after(value: str | None) -> float:
@@ -151,6 +153,133 @@ class TimetableClient:
         self._requests: deque[float] = deque()
         self._phase_requests: dict[str, deque[float]] = {"near": deque(), "far": deque()}
         self._scans: dict[tuple, CandidateScan] = {}
+
+    def export_scans(self, profile: Profile, days: list[date]) -> list[dict]:
+        """Persist bounded, dated scan progress for this profile's station scope."""
+        from .coordinator import _dump_trip
+
+        anchors = min((profile.origins, profile.destinations), key=len)
+        opposite = profile.destinations if anchors is profile.origins else profile.origins
+        now = monotonic()
+        wall = datetime.now(UTC).timestamp()
+        saved = []
+        for day in days:
+            key = (
+                tuple(sorted(anchors)),
+                tuple(sorted(opposite)),
+                day,
+                profile.reverse,
+                anchors is profile.origins,
+            )
+            if not (scan := self._scans.get(key)):
+                continue
+            saved.append(
+                {
+                    "day": day.isoformat(),
+                    "anchors": list(key[0]),
+                    "opposite": list(key[1]),
+                    "reverse": key[3],
+                    "anchor_is_origin": key[4],
+                    "rows": {
+                        tid: [
+                            {
+                                "anchor": anchor,
+                                **asdict(row),
+                                "arrival": row.arrival.isoformat() if row.arrival else None,
+                                "departure": row.departure.isoformat() if row.departure else None,
+                                "valid_from": row.valid_from.isoformat(),
+                                "valid_until": row.valid_until.isoformat(),
+                            }
+                            for anchor, row in entries
+                        ]
+                        for tid, entries in scan.rows.items()
+                    },
+                    "resolved": {
+                        tid: {
+                            "trips": [_dump_trip(trip) for trip in trips],
+                            "issue": issue,
+                            "observed_at": wall - max(0, now - observed_at),
+                        }
+                        for tid, (trips, issue, observed_at) in scan.resolved.items()
+                        if now - observed_at < _OBSERVATION_LIFETIME
+                    },
+                    "priority": sorted(scan.priority),
+                    "attempted": {
+                        tid: wall - max(0, now - attempted)
+                        for tid, attempted in scan.attempted.items()
+                    },
+                    "completed_at": wall - max(0, now - scan.completed_at)
+                    if scan.completed_at is not None
+                    else None,
+                }
+            )
+        return saved
+
+    def restore_scans(self, profile: Profile, snapshots: list[dict]) -> None:
+        """Restore work only for this scope; the next board still validates all rows."""
+        from datetime import time
+
+        from .coordinator import _load_trip
+
+        anchors = min((profile.origins, profile.destinations), key=len)
+        opposite = profile.destinations if anchors is profile.origins else profile.origins
+        expected = (tuple(sorted(anchors)), tuple(sorted(opposite)))
+        now = monotonic()
+        wall = datetime.now(UTC).timestamp()
+        for raw in snapshots[:64]:
+            try:
+                if (tuple(raw["anchors"]), tuple(raw["opposite"])) != expected or raw[
+                    "reverse"
+                ] != profile.reverse:
+                    continue
+                is_origin = anchors is profile.origins
+                if raw["anchor_is_origin"] != is_origin:
+                    continue
+                key = (*expected, date.fromisoformat(raw["day"]), profile.reverse, is_origin)
+                if key in self._scans:
+                    continue
+                rows = {}
+                for tid, entries in raw["rows"].items():
+                    rows[tid] = []
+                    for entry in entries:
+                        anchor = entry["anchor"]
+                        row = BoardRow(
+                            entry["tid"],
+                            entry["number"],
+                            time.fromisoformat(entry["arrival"]) if entry["arrival"] else None,
+                            time.fromisoformat(entry["departure"]) if entry["departure"] else None,
+                            date.fromisoformat(entry["valid_from"]),
+                            date.fromisoformat(entry["valid_until"]),
+                            entry["operating_days"],
+                        )
+                        if anchor not in expected[0] or row.tid != tid:
+                            raise ValueError("invalid saved scan row")
+                        rows[tid].append((anchor, row))
+                scan = CandidateScan(rows)
+                for tid, value in raw["resolved"].items():
+                    age = wall - float(value["observed_at"])
+                    if tid in rows and 0 <= age < _OBSERVATION_LIFETIME:
+                        issue = value["issue"]
+                        if issue not in (None, "unknown_train_category"):
+                            raise ValueError("invalid saved scan issue")
+                        trips = tuple(_load_trip(item) for item in value["trips"])
+                        if any(trip.source_trip_id != tid for trip in trips):
+                            raise ValueError("invalid saved scan trip")
+                        scan.resolved[tid] = (trips, issue, now - age)
+                scan.priority = set(raw.get("priority", ())) & rows.keys()
+                scan.attempted = {
+                    tid: now - max(0, wall - float(at))
+                    for tid, at in raw.get("attempted", {}).items()
+                    if tid in rows
+                }
+                completed = raw.get("completed_at")
+                if completed is not None:
+                    scan.completed_at = now - max(0, wall - float(completed))
+                self._scans[key] = scan
+                if len(self._scans) > 64:
+                    self._scans.pop(next(iter(self._scans)))
+            except KeyError, TypeError, ValueError, OverflowError:
+                continue
 
     def _defer(self, retry_after: float = 0) -> None:
         self._failures += 1
@@ -278,8 +407,17 @@ class TimetableClient:
         """Read the smaller side of the corridor and reconcile its stop times."""
         anchors = min((profile.origins, profile.destinations), key=len)
         opposite = set(profile.destinations if anchors is profile.origins else profile.origins)
+        key = (
+            tuple(sorted(anchors)),
+            tuple(sorted(opposite)),
+            day,
+            profile.reverse,
+            anchors is profile.origins,
+        )
+        previous = self._scans.get(key)
         issues = set()
         observed: dict[str, list[tuple[str, BoardRow]]] = {}
+        failed_anchors = set()
         for sid in anchors:
             try:
                 for row in await self.board(sid, day):
@@ -287,13 +425,28 @@ class TimetableClient:
                         observed.setdefault(row.tid, []).append((sid, row))
             except TimetableError:
                 issues.add("station_board_unverified")
+                failed_anchors.add(sid)
 
-        key = (tuple(sorted(anchors)), tuple(sorted(opposite)), day)
-        scan = self._scans.get(key)
+        # A failed board must not erase completed work from the previous cycle.
+        if previous and failed_anchors:
+            for tid, entries in previous.rows.items():
+                observed.setdefault(tid, []).extend(
+                    entry for entry in entries if entry[0] in failed_anchors
+                )
+            observed = {tid: entries for tid, entries in observed.items() if entries}
+        for entries in observed.values():
+            entries.sort(key=lambda entry: entry[0])
+
+        scan = previous
+        due = (
+            previous is not None
+            and previous.completed_at is not None
+            and monotonic() - previous.completed_at >= _COMPLETE_REVALIDATE
+        )
         if scan is None or scan.rows != observed:
-            previous = scan
             scan = CandidateScan(observed)
-            if previous:
+            if previous and not due:
+                scan.completed_at = previous.completed_at
                 scan.resolved = {
                     tid: result
                     for tid, result in previous.resolved.items()
@@ -317,6 +470,10 @@ class TimetableClient:
                             scan.priority.update(ids)
                         except TimetableError:
                             continue
+        elif due:
+            scan.resolved.clear()
+            scan.attempted.clear()
+            scan.completed_at = None
         new_details = 0
         cutoff = monotonic() - _OBSERVATION_LIFETIME
         outstanding = [
@@ -341,7 +498,7 @@ class TimetableClient:
             scan.attempted[tid] = monotonic()
             try:
                 train = await self.train(tid)
-                if not any(call.sid in opposite for call in train.calls):
+                if not _serves_profile(train, profile):
                     scan.resolved[tid] = ((), None, monotonic())
                 elif not _SUBURBAN.fullmatch(train.number):
                     scan.resolved[tid] = ((), "unknown_train_category", monotonic())
@@ -361,8 +518,8 @@ class TimetableClient:
             trips.update((trip.instance_id, trip) for trip in resolved)
         if observed.keys() - current.keys():
             issues.add("candidate_scan_pending")
-        elif self._scans.get(key) is scan:
-            self._scans.pop(key)
+        elif not issues and scan.completed_at is None:
+            scan.completed_at = monotonic()
         return Schedule(tuple(trips.values()), not issues, tuple(sorted(issues)))
 
     async def corroborate_removals(
@@ -432,3 +589,21 @@ def _retrieve_error(task: asyncio.Task) -> None:
 def _excluded_category(number: str) -> bool:
     # Observed out-of-range Shatryshche services, independently listed as ticketed trains.
     return number in {"855", "856", "859", "860"} or bool(_CITY_EXPRESS.fullmatch(number))
+
+
+def _serves_profile(train: Train, profile: Profile) -> bool:
+    """Check actual stop order before treating unknown categories as relevant."""
+    origins, destinations = set(profile.origins), set(profile.destinations)
+    seen_origins, seen_destinations = set(), set()
+    for call in train.calls:
+        if call.arrival is not None:
+            if call.sid in destinations and seen_origins:
+                return True
+            if profile.reverse and call.sid in origins and seen_destinations:
+                return True
+        if call.departure is not None:
+            if call.sid in origins:
+                seen_origins.add(call.sid)
+            if call.sid in destinations:
+                seen_destinations.add(call.sid)
+    return False

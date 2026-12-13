@@ -175,20 +175,16 @@
         "name": "Next arrival (back to origin)"
       },
       "count_today_forward": {
-        "name": "Trains today (to destination)",
-        "unit_of_measurement": "trips"
+        "name": "Trains today (to destination)"
       },
       "count_today_reverse": {
-        "name": "Trains today (back to origin)",
-        "unit_of_measurement": "trips"
+        "name": "Trains today (back to origin)"
       },
       "count_tomorrow_forward": {
-        "name": "Trains tomorrow (to destination)",
-        "unit_of_measurement": "trips"
+        "name": "Trains tomorrow (to destination)"
       },
       "count_tomorrow_reverse": {
-        "name": "Trains tomorrow (back to origin)",
-        "unit_of_measurement": "trips"
+        "name": "Trains tomorrow (back to origin)"
       },
       "last_departure_forward": {
         "name": "Last departure (to destination)"
@@ -366,6 +362,21 @@
         },
         "types": {
           "name": "Change types"
+        }
+      }
+    },
+    "get_operational_diagnostics": {
+      "name": "Operational matching diagnostics",
+      "description": "Show the last cache match, optionally for one train number.",
+      "fields": {
+        "device_id": {
+          "name": "Profile"
+        },
+        "profile_id": {
+          "name": "Profile ID"
+        },
+        "train_number": {
+          "name": "Train number"
         }
       }
     }

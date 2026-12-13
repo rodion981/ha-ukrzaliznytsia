@@ -1,9 +1,11 @@
 """Exercise UZ Vezemo using compact synthetic examples of its public HTML."""
 
-from datetime import UTC, date, datetime, time
+from datetime import UTC, date, datetime, time, timedelta
 
 import pytest
 
+from custom_components.ukrzaliznytsia.model import StopTime, Trip
+from custom_components.ukrzaliznytsia.operations import match_observations
 from custom_components.ukrzaliznytsia.source_parser import KYIV, TimetableError
 from custom_components.ukrzaliznytsia.vezemo import parse_vezemo
 
@@ -136,3 +138,74 @@ def test_early_stop_does_not_discard_the_board_or_confirm_on_time():
     forecast, cancellation = parse_vezemo(board(rows), RECEIVED).observations
     assert [item.station for item in forecast.stops] == ["СВЯТОШИН"]
     assert cancellation.status == "cancelled"
+
+
+@pytest.mark.parametrize(
+    ("detail", "origin"),
+    [
+        ("full", "station"),
+        ("blank", "terminal_header"),
+        ("omitted", "terminal_header"),
+        ("conflicting", None),
+        ("passed", None),
+    ],
+)
+def test_reconstructed_6802_from_reported_fields(detail, origin):
+    """Reconstruction, not the unavailable +57-minute HTTP response."""
+    rows = train("6802", "В дорозі", delay="+0:57", expected="08:46", planned="07:49", route=True)
+    rows = rows.replace("Коростень", "Київ-Волинський").replace("Київ-Пас.", "Гребінка")
+    rows += stop("БОРЩАГІВКА-ТЕХН.", "—", "—", "—", passed=True)
+    rows += stop("СЛОБОДА–ПЕТРІВКА", "+0:57", "08:41", "07:44")
+    terminal = {
+        "full": ("+0:57", "08:46", "07:49"),
+        "blank": ("—", "—", "—"),
+        "conflicting": ("+0:56", "08:45", "07:49"),
+        "passed": ("—", "—", "—"),
+    }
+    if detail != "omitted":
+        rows += stop("ГРЕБІНКА", *terminal[detail], passed=detail == "passed").replace(
+            "delay-row__detail--stop", "delay-row__detail--stop delay-row__detail--last"
+        )
+    received = datetime(2026, 12, 13, 8, 14, tzinfo=KYIV)
+    snap = parse_vezemo(board(rows, "13 грудня 08:13"), received)
+    day = received.date()
+    stops = (
+        StopTime("4", 1, None, received.replace(hour=4, minute=34), station_name="Київ-Волинський"),
+        StopTime(
+            "81", 31, received.replace(hour=7, minute=44), None, station_name="Слобода-Петрівка"
+        ),
+        StopTime("82", 32, received.replace(hour=7, minute=49), None, station_name="Гребінка"),
+    )
+    trip = Trip("uz:2026-12-13:28529", "28529", "6802", day, stops)
+    tomorrow = Trip(
+        "uz:2026-12-14:28529",
+        "28529",
+        "6802",
+        day + timedelta(days=1),
+        tuple(
+            StopTime(
+                stop.station_id,
+                stop.sequence,
+                stop.arrival + timedelta(days=1) if stop.arrival else None,
+                stop.departure + timedelta(days=1) if stop.departure else None,
+                station_name=stop.station_name,
+            )
+            for stop in stops
+        ),
+    )
+    result = match_observations(
+        snap,
+        [trip, tomorrow],
+        received.replace(minute=30, second=6),
+        partial_only=frozenset({trip.instance_id}),
+    )
+    matches = {item.station_id: item for item in result.observations}
+    assert matches["81"].expected_arrival == received.replace(minute=41)
+    if origin:
+        assert matches["82"].forecast_source == origin
+        assert matches["82"].expected_arrival == received.replace(minute=46)
+    else:
+        assert "82" not in matches and result.reasons["conflicting_terminal_forecast"] == 1
+    assert all(item.instance_id == trip.instance_id for item in matches.values())
+    expired = match_observations(snap, [trip, tomorrow], received.replace(minute=55, second=33))
+    assert not expired.observations and expired.counts["expired_forecasts"] >= 1

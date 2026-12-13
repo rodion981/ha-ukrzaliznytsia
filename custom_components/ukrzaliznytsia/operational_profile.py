@@ -80,9 +80,13 @@ class OperationalProfile:
         self.items: dict[tuple[str, int | None], OperationalObservation] = {}
         self.journal: list[dict] = []
         self.ambiguous = self.unmatched = 0
+        self._match_result = None
+        self._matched_at = None
+        self._matched_feed_at = None
         self._baseline = False
         self._processed = None
         self._historical = {}
+        self._partial_only = frozenset()
         self._active = False
         self._writable = True
         self._task = None
@@ -108,6 +112,10 @@ class OperationalProfile:
                     item.key: item for raw in value.get("items", []) if (item := _load(raw))
                 }
                 self._baseline = value.get("baseline") is True
+                if value.get("matched_feed_at"):
+                    stamp = datetime.fromisoformat(value["matched_feed_at"])
+                    if stamp.utcoffset() is not None:
+                        self._matched_feed_at = stamp
         except KeyError, TypeError, ValueError:
             self.items.clear()
             self._baseline = False
@@ -135,20 +143,22 @@ class OperationalProfile:
         if self._active and (self._task is None or self._task.done()):
             self._task = self.coordinator.hass.async_create_task(self._update())
 
-    def _same_input(self, snapshot, cache) -> bool:
+    def _same_input(self, snapshot, cache, partial) -> bool:
         previous = self._processed
         return bool(
             previous
             and previous[0] is snapshot
             and previous[1] is cache
-            and previous[2] == self.feed.last_update_success
+            and previous[2] is partial
+            and previous[3] == self.feed.last_update_success
         )
 
     async def _update(self) -> None:
         while self._active:
             snapshot = self.feed.data
             cache = self.coordinator.cached
-            if self._same_input(snapshot, cache):
+            partial = self.coordinator.partial
+            if self._same_input(snapshot, cache, partial):
                 return
             successful = self.feed.last_update_success
             now = datetime.now(UTC)
@@ -158,23 +168,35 @@ class OperationalProfile:
                 for key, trip in self._historical.items()
                 if trip.service_date == yesterday
             }
-            for trips in cache.values():
-                self._historical.update((trip.instance_id, trip) for trip in trips)
-            if (
-                snapshot is not None
-                and successful
-                and cache
-                and not await self._merge(snapshot, now)
-            ):
+            full_ids = {trip.instance_id for trips in cache.values() for trip in trips}
+            # Keep dated candidates visible even while the wider date is incomplete.
+            previews = {
+                trip.instance_id: trip
+                for day, trips in partial.items()
+                if day not in cache
+                for trip in trips
+            }
+            self._partial_only = (
+                frozenset((self._partial_only & self._historical.keys()) | previews.keys())
+                - full_ids
+            )
+            self._historical.update(previews)
+            self._historical.update(
+                (trip.instance_id, trip) for trips in cache.values() for trip in trips
+            )
+            if snapshot is not None and (cache or partial) and not await self._merge(snapshot, now):
                 return
-            self._processed = (snapshot, cache, successful)
+            self._processed = (snapshot, cache, partial, successful)
             if self._active:
                 self.coordinator.async_update_listeners()
 
     async def _merge(self, snapshot, now: datetime) -> bool:
         if not self._writable:
             return True
-        result = match_observations(snapshot, self._historical.values())
+        result = match_observations(
+            snapshot, self._historical.values(), now, partial_only=self._partial_only
+        )
+        self._match_result, self._matched_at = result, now
         self.ambiguous, self.unmatched = result.ambiguous, result.unmatched
         items = {
             key: item
@@ -182,13 +204,18 @@ class OperationalProfile:
             if now - item.expires_at < timedelta(days=2)
         }
         events = []
+        newer_feed = self._matched_feed_at is None or snapshot.received_at > self._matched_feed_at
         for key, item in items.copy().items():
             contradicts_cancel = (
                 item.status == OperationalStatus.CANCELLED
                 and item.instance_id in result.active_instances
             )
             if (
-                (item.instance_id in result.conflicted_instances or contradicts_cancel)
+                (
+                    item.instance_id in result.conflicted_instances
+                    or key in result.conflicted_keys
+                    or contradicts_cancel
+                )
                 and item.expires_at > now
                 and snapshot.published_at >= item.published_at
             ):
@@ -200,7 +227,7 @@ class OperationalProfile:
             if before and before.published_at > item.published_at:
                 continue
             items[item.key] = item
-            if not self._baseline:
+            if not self._baseline or not newer_feed:
                 continue
             if before is None:
                 kind = (
@@ -214,7 +241,7 @@ class OperationalProfile:
                 continue
             for direction in self._directions(item):
                 events.append(self._event(kind, item, before, direction, now))
-        if self._baseline and items == self.items:
+        if self._baseline and items == self.items and not newer_feed:
             return True
         cursor = self.journal[-1].get("cursor", 0) if self.journal else 0
         for offset, event in enumerate(events, start=1):
@@ -226,6 +253,9 @@ class OperationalProfile:
                 {
                     "scope": self.coordinator.scope,
                     "baseline": True,
+                    "matched_feed_at": max(
+                        self._matched_feed_at or snapshot.received_at, snapshot.received_at
+                    ).isoformat(),
                     "items": list(map(_dump, items.values())),
                     "journal": journal,
                     "revision": revision,
@@ -243,6 +273,8 @@ class OperationalProfile:
             _LOGGER.warning("Could not persist operational observations")
             return False
         self.items, self.journal, self._baseline = items, journal, True
+        if newer_feed:
+            self._matched_feed_at = snapshot.received_at
         if self._active:
             for event in events:
                 async_dispatcher_send(self.coordinator.hass, self.signal, event)
@@ -331,3 +363,86 @@ class OperationalProfile:
         if self.feed.last_update_success and data and now - data.published_at <= FORECAST_TTL:
             return "fresh"
         return "stale" if data or self.items else "unavailable"
+
+    def diagnostics(self, now: datetime, number: str | None = None) -> dict:
+        snapshot = self.feed.data
+        result = self._match_result
+        counts = dict.fromkeys(
+            (
+                "received_observations",
+                "relevant_observations",
+                "irrelevant_observations",
+                "rejected_observations",
+                "matched_trips",
+                "matched_station_forecasts",
+                "expired_forecasts",
+            ),
+            0,
+        )
+        if result:
+            counts.update(result.counts)
+            counts["expired_forecasts"] += sum(
+                item.expected_arrival is not None and now >= item.expires_at
+                for item in result.observations
+            )
+        if snapshot:
+            counts["received_observations"] = len(snapshot.observations)
+        if not self._writable:
+            state = "storage_unavailable"
+        elif snapshot is None:
+            state = "waiting_for_source"
+        elif self._matched_at is None:
+            state = "schedule_not_ready"
+        elif self._matched_feed_at != snapshot.received_at:
+            state = "matching_pending"
+        else:
+            state = "matched"
+        success = getattr(self.feed, "last_success", None)
+        summary = {
+            **counts,
+            "match_state": state,
+            "initial_match_complete": self._baseline,
+            "source_available": self.feed.last_update_success and success is not None,
+            "last_success": success.isoformat() if success else None,
+            "last_match": self._matched_at.isoformat() if self._matched_at else None,
+            "source_published_at": snapshot.published_at.isoformat() if snapshot else None,
+            "operational_feed_status": self.feed_status(now),
+            "ambiguous_matches": self.ambiguous,
+            "unmatched_observations": self.unmatched,
+            "rejection_reasons": result.reasons if result else {},
+        }
+        if number is not None:
+            summary["train_number"] = number
+            summary["train_in_snapshot"] = bool(
+                snapshot and any(row.number == number for row in snapshot.observations)
+            )
+            summary["train_reasons"] = (
+                result.by_number.get(number, {})
+                if result
+                else (
+                    {"schedule_not_ready": 1}
+                    if state == "schedule_not_ready" and summary["train_in_snapshot"]
+                    else {}
+                )
+            )
+            profile = self.coordinator.profile
+            arrivals = set(profile.destinations)
+            if profile.reverse:
+                arrivals.update(profile.origins)
+            readings = sorted(
+                (item for item in self.items.values() if item.number == number),
+                key=lambda item: (
+                    item.expires_at <= now,
+                    item.station_id is not None and item.station_id not in arrivals,
+                    -item.service_date.toordinal(),
+                ),
+            )
+            summary["train_matches"] = [
+                {
+                    "instance_id": item.instance_id,
+                    "station_id": item.station_id,
+                    **item.attributes(now),
+                }
+                for item in readings[:8]
+            ]
+        return summary

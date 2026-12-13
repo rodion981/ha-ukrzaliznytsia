@@ -198,6 +198,10 @@ class ProfileCoordinator(DataUpdateCoordinator[dict[date, str]]):
                     date.fromisoformat(key): tuple(map(_load_trip, trips))
                     for key, trips in stored.get("days", {}).items()
                 }
+                self.partial = {
+                    date.fromisoformat(key): tuple(map(_load_trip, trips))
+                    for key, trips in stored.get("partial_days", {}).items()
+                }
                 if last_sync := stored.get("last_sync"):
                     self.last_sync = datetime.fromisoformat(last_sync)
                 self.disputed = set(stored.get("disputed", ()))
@@ -213,9 +217,12 @@ class ProfileCoordinator(DataUpdateCoordinator[dict[date, str]]):
                 self.scan_pending = {
                     date.fromisoformat(day) for day in stored.get("scan_pending", ())
                 }
+                if isinstance(self.client, TimetableClient):
+                    self.client.restore_scans(self.profile, stored.get("candidate_scans", []))
             except ValueError, TypeError, KeyError:
                 _LOGGER.warning("Stored timetable cache is invalid")
                 self.cached = {}
+                self.partial = {}
         elif journal_state:
             journal_state = {
                 **journal_state,
@@ -224,8 +231,10 @@ class ProfileCoordinator(DataUpdateCoordinator[dict[date, str]]):
                 "corroborated_pending": {},
             }
         self.journal = Journal(self.profile.profile_id, _stage_only, state=journal_state)
-        self.anchor_status = dict.fromkeys(self.cached, "stale")
-        self.data = {day: self._daily_status(day) for day in self.cached}
+        self.anchor_status = dict.fromkeys(self.partial, "partial") | dict.fromkeys(
+            self.cached, "stale"
+        )
+        self.data = {day: self._daily_status(day) for day in self.anchor_status}
 
     @staticmethod
     def _proof_key(day: date, direction: str) -> str:
@@ -479,7 +488,10 @@ class ProfileCoordinator(DataUpdateCoordinator[dict[date, str]]):
                 else:
                     anchor_status[day] = "unavailable"
 
-        with request_budget(RequestAllowance(64, "near")):
+        enabled_profiles = sum(
+            entry.disabled_by is None for entry in self.hass.config_entries.async_entries(DOMAIN)
+        )
+        with request_budget(RequestAllowance(32 if enabled_profiles > 1 else 64, "near")):
             for day in sorted(near):
                 await read_anchor(day)
         with request_budget(RequestAllowance(10, "far")):
@@ -589,6 +601,9 @@ class ProfileCoordinator(DataUpdateCoordinator[dict[date, str]]):
                 "days": {
                     day.isoformat(): list(map(_dump_trip, trips)) for day, trips in cache.items()
                 },
+                "partial_days": {
+                    day.isoformat(): list(map(_dump_trip, trips)) for day, trips in partial.items()
+                },
                 "last_sync": last_sync.isoformat() if last_sync else None,
                 "journal": staged.to_dict(),
                 "removal_progress": progress,
@@ -599,6 +614,9 @@ class ProfileCoordinator(DataUpdateCoordinator[dict[date, str]]):
                 "disputed": sorted(disputed),
                 "far_attempts": attempts,
                 "scan_pending": sorted(day.isoformat() for day in scan_pending),
+                "candidate_scans": self.client.export_scans(self.profile, anchor_days)
+                if isinstance(self.client, TimetableClient)
+                else [],
             }
         )
         if self._suspended:

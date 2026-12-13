@@ -197,6 +197,8 @@ class DepartureBoardSensor(ProfileEntity, SensorEntity):
 
 
 class TimetableSensor(ProfileEntity, SensorEntity):
+    _unrecorded_attributes = frozenset({"rejection_reasons", "last_match", "source_published_at"})
+
     @property
     def native_value(self):
         now = datetime.now(KYIV)
@@ -242,13 +244,7 @@ class TimetableSensor(ProfileEntity, SensorEntity):
     def extra_state_attributes(self):
         operations = self.coordinator.operations
         if self.entity_description.key == "operational_freshness":
-            feed = operations.feed
-            return {
-                "source_available": feed.last_update_success and feed.last_success is not None,
-                "last_success": feed.last_success.isoformat() if feed.last_success else None,
-                "ambiguous_matches": operations.ambiguous,
-                "unmatched_observations": operations.unmatched,
-            }
+            return operations.diagnostics(datetime.now(UTC))
         if self.entity_description.key == "freshness":
             return {
                 "operational_status": "unknown",

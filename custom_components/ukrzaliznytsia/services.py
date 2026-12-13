@@ -226,7 +226,22 @@ def register_actions(hass: HomeAssistant) -> None:
             "has_more": more,
         }
 
+    async def get_operational_diagnostics(call: ServiceCall) -> dict:
+        coordinator = _coordinator(hass, call.data)
+        if operations := coordinator.operations:
+            return operations.diagnostics(datetime.now(UTC), call.data.get("train_number"))
+        return {"match_state": "disabled"}
+
     schemas = {
+        "get_operational_diagnostics": (
+            get_operational_diagnostics,
+            {
+                **_PROFILE,
+                vol.Optional("train_number"): vol.All(
+                    cv.string, vol.Match(r"^\d{1,8}(/\d{1,8})?$")
+                ),
+            },
+        ),
         "get_departures": (
             get_departures,
             {**_DAY, vol.Optional("mode", default="all"): vol.In(("all", "first", "last"))},

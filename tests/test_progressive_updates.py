@@ -127,6 +127,151 @@ def test_failed_candidates_do_not_starve_later_rows():
     asyncio.run(exercise())
 
 
+def test_failed_station_board_preserves_scan_progress():
+    async def exercise():
+        client = TimetableClient(Mock())
+        profile = Profile("hub", "Hub", ("1",), ("2",))
+        rows = tuple(
+            BoardRow(str(index), "6601", None, time(8), DAY, DAY, "щоденно") for index in range(35)
+        )
+        client.board = AsyncMock(side_effect=[rows, TimetableError("offline"), rows])
+        client.direct = AsyncMock(return_value=(1.0, frozenset()))
+        client.train = AsyncMock(
+            side_effect=lambda tid: Train(
+                tid, "6601", (Call(1, "1", None, time(8)), Call(2, "2", time(9), None))
+            )
+        )
+        assert len((await client.schedule(profile, DAY)).trips) == 28
+        failed = await client.schedule(profile, DAY)
+        assert not failed.complete and "station_board_unverified" in failed.issues
+        assert len(failed.trips) == 35
+        recovered = await client.schedule(profile, DAY)
+        assert recovered.complete and len(recovered.trips) == 35
+        assert client.train.await_count == 35
+
+    asyncio.run(exercise())
+
+
+def test_unknown_category_on_wrong_direction_does_not_block_completeness():
+    async def exercise():
+        client = TimetableClient(Mock())
+        profile = Profile("hub", "Hub", ("1",), ("2",), reverse=False)
+        client.board = AsyncMock(
+            return_value=(BoardRow("100", "7001", time(8), time(8, 1), DAY, DAY, "щоденно"),)
+        )
+        client.train = AsyncMock(
+            return_value=Train(
+                "100",
+                "7001",
+                (
+                    Call(1, "2", None, time(7)),
+                    Call(2, "1", time(8), time(8, 1)),
+                ),
+            )
+        )
+        result = await client.schedule(profile, DAY)
+        assert result.complete and not result.trips
+        client._scans.clear()
+        client.train.return_value = Train(
+            "100",
+            "7001",
+            (
+                Call(1, "1", None, time(8, 1)),
+                Call(2, "2", time(9), None),
+            ),
+        )
+        result = await client.schedule(profile, DAY)
+        assert not result.complete and "unknown_train_category" in result.issues
+
+    asyncio.run(exercise())
+
+
+def test_scan_progress_restored_only_for_matching_scope_and_current_board():
+    async def exercise():
+        profile = Profile("hub", "Hub", ("1",), ("2",))
+        rows = tuple(
+            BoardRow(str(index), "6601", None, time(8), DAY, DAY, "щоденно") for index in range(35)
+        )
+        client = TimetableClient(Mock())
+        client.board = AsyncMock(return_value=rows)
+        client.direct = AsyncMock(return_value=(1.0, frozenset()))
+        client.train = AsyncMock(
+            side_effect=lambda tid: Train(
+                tid, "6601", (Call(1, "1", None, time(8)), Call(2, "2", time(9), None))
+            )
+        )
+        assert len((await client.schedule(profile, DAY)).trips) == 28
+        saved = json.loads(json.dumps(client.export_scans(profile, [DAY])))
+        restarted = TimetableClient(Mock())
+        restarted.restore_scans(profile, saved)
+        restarted.board = AsyncMock(return_value=rows)
+        restarted.train = client.train
+        restarted.direct = client.direct
+        assert len((await restarted.schedule(profile, DAY)).trips) == 35
+        assert client.train.await_count == 35
+        other = TimetableClient(Mock())
+        other.restore_scans(Profile("other", "Other", ("1",), ("3",)), saved)
+        assert not other._scans
+        changed = TimetableClient(Mock())
+        changed.restore_scans(profile, saved)
+        changed.board = AsyncMock(return_value=rows[:-1])
+        changed.train = client.train
+        changed.direct = client.direct
+        assert len((await changed.schedule(profile, DAY)).trips) == 34
+
+    asyncio.run(exercise())
+
+
+def test_one_way_profiles_with_shared_smaller_anchor_keep_separate_scans():
+    async def exercise():
+        client = TimetableClient(Mock())
+        outbound = Profile("a", "Outbound", ("1",), ("2", "3"), reverse=False)
+        inbound = Profile("b", "Inbound", ("2", "3"), ("1",), reverse=False)
+        client.board = AsyncMock(
+            return_value=(BoardRow("100", "6601", None, time(8), DAY, DAY, "щоденно"),)
+        )
+        client.train = AsyncMock(
+            return_value=Train(
+                "100", "6601", (Call(1, "1", None, time(8)), Call(2, "2", time(9), None))
+            )
+        )
+        assert len((await client.schedule(outbound, DAY)).trips) == 1
+        result = await client.schedule(inbound, DAY)
+        assert result.complete and not result.trips
+        restarted = TimetableClient(Mock())
+        restarted.restore_scans(inbound, client.export_scans(outbound, [DAY]))
+        assert not restarted._scans
+
+    asyncio.run(exercise())
+
+
+def test_changed_board_still_revalidates_a_due_completed_scan():
+    async def exercise():
+        client = TimetableClient(Mock())
+        profile = Profile("a", "Outbound", ("1",), ("2",), reverse=False)
+        row = BoardRow("100", "6601", None, time(8), DAY, DAY, "щоденно")
+        client.board = AsyncMock(return_value=(row,))
+        client.train = AsyncMock(
+            side_effect=lambda tid: Train(
+                tid, "6601", (Call(1, "1", None, time(8)), Call(2, "2", time(9), None))
+            )
+        )
+        with patch("custom_components.ukrzaliznytsia.client.monotonic", return_value=100):
+            assert (await client.schedule(profile, DAY)).complete
+        client.board.return_value = (
+            row,
+            BoardRow("101", "6601", None, time(8), DAY, DAY, "щоденно"),
+        )
+        client.train.reset_mock()
+        with patch(
+            "custom_components.ukrzaliznytsia.client.monotonic", return_value=100 + 7 * 3600
+        ):
+            assert (await client.schedule(profile, DAY)).complete
+        assert {call.args[0] for call in client.train.await_args_list} == {"100", "101"}
+
+    asyncio.run(exercise())
+
+
 def test_direct_lookup_is_shared_between_profiles():
     async def exercise():
         client = TimetableClient(Mock())

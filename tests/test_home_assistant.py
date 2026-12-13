@@ -5,6 +5,7 @@ import json
 import shutil
 from datetime import datetime, time, timedelta
 from pathlib import Path
+from types import MappingProxyType
 from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
@@ -20,7 +21,7 @@ def test_home_assistant_profile_and_durable_changes(tmp_path):
     pytest.importorskip("homeassistant")
     from homeassistant import loader
     from homeassistant.bootstrap import async_load_base_functionality
-    from homeassistant.config_entries import ConfigEntries, ConfigEntryState
+    from homeassistant.config_entries import ConfigEntries, ConfigEntry, ConfigEntryState
     from homeassistant.core import HomeAssistant
     from homeassistant.helpers import entity_registry as er
     from homeassistant.helpers import translation
@@ -34,6 +35,7 @@ def test_home_assistant_profile_and_durable_changes(tmp_path):
         unavailable = False
         omitted = False
         contradicts = False
+        preview_second = True
 
         def __init__(self):
             self.requested = []
@@ -77,7 +79,8 @@ def test_home_assistant_profile_and_durable_changes(tmp_path):
                     StopTime("88", 2, datetime.combine(day, time(0, 9), KYIV), None),
                 ),
             )
-            return Schedule((trip, late), True)
+            complete = not (_profile.name == "Second profile" and self.preview_second)
+            return Schedule((trip, late), complete)
 
         async def corroborate_removals(self, _profile, _day, _direction, _ids, progress, **_kwargs):
             self.proofs.append(_direction)
@@ -149,14 +152,12 @@ def test_home_assistant_profile_and_durable_changes(tmp_path):
             count_id = registry.async_get_entity_id(
                 "sensor", DOMAIN, f"{entry.entry_id}_forward_count_today"
             )
-            assert hass.states.get(count_id).attributes["unit_of_measurement"] == "trips"
+            assert "unit_of_measurement" not in hass.states.get(count_id).attributes
             ukrainian = await translation.async_get_translations(hass, "uk", "entity", [DOMAIN])
-            assert (
-                ukrainian[
-                    f"component.{DOMAIN}.entity.sensor.count_today_forward.unit_of_measurement"
-                ]
-                == "рейсів"
-            )
+            english = await translation.async_get_translations(hass, "en", "entity", [DOMAIN])
+            count_name = f"component.{DOMAIN}.entity.sensor.count_today_forward.name"
+            assert ukrainian[count_name].startswith("Рейсів сьогодні")
+            assert english[count_name].startswith("Trains today")
 
             async def call(action, **fields):
                 return await hass.services.async_call(
@@ -313,6 +314,39 @@ def test_home_assistant_profile_and_durable_changes(tmp_path):
             assert (await call("find_journeys", date=future.isoformat()))["total"] == 0
             board = hass.states.get(board_ids["forward"])
             assert any(item.get("cancelled") for item in board.attributes["departures"])
+            second = ConfigEntry(
+                domain=DOMAIN,
+                title="Second profile",
+                data={**entry.data, "name": "Second profile"},
+                options={},
+                source="user",
+                discovery_keys=MappingProxyType({}),
+                minor_version=1,
+                subentries_data=None,
+                unique_id=None,
+                version=1,
+            )
+            await hass.config_entries.async_add(second)
+            await hass.async_block_till_done(wait_background_tasks=True)
+            assert second.runtime_data.operations.feed is active.operations.feed
+            diagnostic = await hass.services.async_call(
+                DOMAIN,
+                "get_operational_diagnostics",
+                {"profile_id": second.entry_id, "train_number": "6614"},
+                blocking=True,
+                return_response=True,
+            )
+            assert diagnostic["match_state"] == "matched"
+            assert diagnostic["train_reasons"] == {"cancellation_requires_complete_schedule": 1}
+            client.preview_second = False
+            await second.runtime_data.async_refresh()
+            await hass.async_block_till_done(wait_background_tasks=True)
+            assert second.runtime_data.operations.cancellations(
+                second.runtime_data.cached[future], datetime.now(KYIV)
+            )
+            assert not second.runtime_data.operations.journal
+            assert not simulated.async_request_refresh.called
+            await hass.config_entries.async_remove(second.entry_id)
             assert (
                 registry.async_get_entity_id(
                     "sensor", DOMAIN, f"{entry.entry_id}_forward_count_today"

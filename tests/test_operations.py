@@ -14,7 +14,12 @@ from custom_components.ukrzaliznytsia.operational_profile import OperationalProf
 from custom_components.ukrzaliznytsia.operations import OperationalStatus, match_observations
 from custom_components.ukrzaliznytsia.planner import plan
 from custom_components.ukrzaliznytsia.source_parser import KYIV
-from custom_components.ukrzaliznytsia.vezemo import VezemoObservation, VezemoSnapshot, VezemoStop
+from custom_components.ukrzaliznytsia.vezemo import (
+    VezemoObservation,
+    VezemoSnapshot,
+    VezemoStop,
+    VezemoStopEvidence,
+)
 
 REF = datetime(2026, 12, 13, 0, 1, tzinfo=KYIV)
 PROFILE = Profile("commute", "Ірпінь – Київ", ("88",), ("85", "2"), 15, 5)
@@ -45,6 +50,7 @@ def forecast(delay=30, *, station="СВЯТОШИН", passed=False):
         moment(30 + delay).time(),
         delay,
         (VezemoStop(station, moment(-14).time(), moment(-14 + delay).time(), delay, passed),),
+        (VezemoStopEvidence("Київ-Пас.", None, None, None, True, True),),
     )
 
 
@@ -94,6 +100,23 @@ def test_explicit_cancellation_is_date_specific_and_conflicts_fail_closed():
         snapshot(cancelled(prior.service_date), forecast(passed=True)), [prior]
     )
     assert result.conflicted_instances == {"prior"} and not result.observations
+    result = match_observations(
+        snapshot(cancelled(prior.service_date), forecast()),
+        [prior],
+        partial_only=frozenset({"prior"}),
+    )
+    assert result.by_number["6626"]["conflicting_status"] == 1 and not result.observations
+
+
+def test_elapsed_terminal_forecast_still_conflicts_with_a_second_active_value():
+    first = replace(forecast(30), stops=(), stop_evidence=())
+    second = replace(forecast(40), stops=(), stop_evidence=())
+    observed = VezemoSnapshot(moment(20), moment(62), (first, second))
+    result = match_observations(observed, [trip()])
+    assert not result.observations
+    assert result.conflicted_keys == {("trip", 4)}
+    assert result.reasons["conflicting_forecast"] == 1
+    assert result.counts["rejected_observations"] == 2
 
 
 def test_planner_leaves_departure_planned_and_uses_arrival_forecast_or_alternative():
@@ -174,13 +197,42 @@ def test_committed_changes_restore_and_disappearing_rows_do_not_clear_them(tmp_p
             "train_delay_changed",
             "train_cancelled",
         ]
+        remove()
+        await hass.async_stop(force=True)
+        restarted_hass = HomeAssistant(str(tmp_path))
+        coordinator.hass = restarted_hass
         restarted = OperationalProfile(coordinator, feed)
         await restarted.restore()
         assert restarted.items == operations.items
         assert restarted.journal == operations.journal
         assert [event["cursor"] for event in restarted.journal] == [1, 2]
         assert restarted.feed_status(moment(46)) == "stale"
-        remove()
-        await hass.async_stop(force=True)
+        await restarted_hass.async_stop(force=True)
+
+    asyncio.run(run())
+
+
+def test_partial_cache_replay_revokes_previously_unique_match(tmp_path):
+    async def run():
+        hass = HomeAssistant(str(tmp_path))
+        coordinator = SimpleNamespace(
+            hass=hass, profile=PROFILE, scope=[], signal="schedule", directions=("forward",)
+        )
+        reading = snapshot(forecast())
+        feed = SimpleNamespace(data=reading, last_update_success=True, last_success=REF)
+        runtime = OperationalProfile(coordinator, feed)
+        first = trip("partial")
+        runtime._historical = {first.instance_id: first}
+        runtime._partial_only = frozenset({first.instance_id})
+        try:
+            await runtime._merge(reading, REF)
+            assert runtime.expected_arrivals([first], REF)
+            runtime._historical["duplicate"] = trip("duplicate")
+            await runtime._merge(reading, moment(1))
+            assert not runtime.expected_arrivals([first], moment(1))
+            assert runtime.diagnostics(moment(1), "6626")["train_reasons"] == {"ambiguous_match": 1}
+            assert not runtime.journal
+        finally:
+            await hass.async_stop(force=True)
 
     asyncio.run(run())

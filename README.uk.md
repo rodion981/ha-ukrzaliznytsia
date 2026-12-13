@@ -22,14 +22,14 @@
 У Home Assistant 2026.12 вбудований Marketplace замінив HACS і використовує той самий формат репозиторію.
 
 1. У **Налаштування → Marketplace → Додати за посиланням** введіть `https://github.com/rodion981/ha-ukrzaliznytsia`. Під’єднайте GitHub у Marketplace, якщо з’явиться запит. За потреби виберіть категорію **Integration**.
-2. Відкрийте репозиторій, виберіть **⋮ → Встановити іншу версію** (**Install another version**) і виберіть `v0.2.0`.
+2. Відкрийте репозиторій, виберіть **⋮ → Встановити іншу версію** (**Install another version**) і виберіть `v0.2.1`.
 3. Встановіть і перезапустіть Home Assistant. У **Налаштування → Пристрої та служби → Додати інтеграцію** знайдіть **Ukrzaliznytsia** та створіть профіль.
 
 [Старе посилання HACS](https://my.home-assistant.io/redirect/hacs_repository/?owner=rodion981&repository=ha-ukrzaliznytsia&category=integration) на підтримуваних версіях відкриває Marketplace.
 
 ### Ручне встановлення
 
-Завантажте [архів вихідного коду v0.2.0](https://github.com/rodion981/ha-ukrzaliznytsia/archive/refs/tags/v0.2.0.zip). Скопіюйте всю папку `custom_components/ukrzaliznytsia` до `<конфігурація HA>/custom_components/`, перезапустіть HA та додайте інтеграцію через налаштування. YAML для налаштування інтеграції не потрібен.
+Завантажте [архів вихідного коду v0.2.1](https://github.com/rodion981/ha-ukrzaliznytsia/archive/refs/tags/v0.2.1.zip). Скопіюйте всю папку `custom_components/ukrzaliznytsia` до `<конфігурація HA>/custom_components/`, перезапустіть HA та додайте інтеграцію через налаштування. YAML для налаштування інтеграції не потрібен.
 
 ### Оновлення
 
@@ -51,6 +51,9 @@
 | `ukrzaliznytsia.find_journeys` | Доступні поїздки за вікном часу або дедлайном прибуття. |
 | `ukrzaliznytsia.get_schedule_changes` | Читання журналу та відновлення за курсором. |
 | `ukrzaliznytsia.get_operational_changes` | Окремий журнал оперативних подій із курсором. |
+| `ukrzaliznytsia.get_operational_diagnostics` | Актуальність джерела й результати зіставлення профілю, опційно за номером поїзда. |
+
+Для звірки розкладу й ETA скористайтеся [готовими YAML та Jinja](OPERATIONS.md#повторна-перевірка-в-home-assistant). Сенсори кількості публікують число без суфікса, а їхні назви локалізовано.
 
 `arrive_by` стосується дати посадки. Для прибуття після півночі вкажіть `arrive_by_datetime` у форматі ISO 8601 з UTC-зміщенням. Події містять ID зміни й компактні старе та нове значення. [Контракти й приклади автоматизацій](ENTITY_DESIGN.md)
 

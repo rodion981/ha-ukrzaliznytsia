@@ -22,14 +22,14 @@ Unofficial integration for planning Ukrainian suburban rail commutes and monitor
 Home Assistant 2026.12 uses the built-in Marketplace, which replaced HACS and reads the same repository format.
 
 1. Open **Settings → Marketplace → Add from link** and enter `https://github.com/rodion981/ha-ukrzaliznytsia`. Connect GitHub in the Marketplace if prompted. Select **Integration** if asked.
-2. Open the repository, choose **⋮ → Install another version**, and select `v0.2.0`.
+2. Open the repository, choose **⋮ → Install another version**, and select `v0.2.1`.
 3. Install and restart Home Assistant. Go to **Settings → Devices & services → Add integration**, search for **Ukrzaliznytsia**, and create a profile.
 
 The [legacy HACS link](https://my.home-assistant.io/redirect/hacs_repository/?owner=rodion981&repository=ha-ukrzaliznytsia&category=integration) opens Marketplace on supported Home Assistant versions.
 
 ### Manual installation
 
-Download the [source archive for v0.2.0](https://github.com/rodion981/ha-ukrzaliznytsia/archive/refs/tags/v0.2.0.zip). Copy the entire `custom_components/ukrzaliznytsia` directory into `<HA configuration>/custom_components/`, restart, and add the integration from **Devices & services**. No YAML configuration is required.
+Download the [source archive for v0.2.1](https://github.com/rodion981/ha-ukrzaliznytsia/archive/refs/tags/v0.2.1.zip). Copy the entire `custom_components/ukrzaliznytsia` directory into `<HA configuration>/custom_components/`, restart, and add the integration from **Devices & services**. No YAML configuration is required.
 
 ### Update
 
@@ -51,6 +51,9 @@ Each direction offers the next reachable train, planned departure and arrival, c
 | `ukrzaliznytsia.find_journeys` | Find reachable trips within a time window or arrival deadline. |
 | `ukrzaliznytsia.get_schedule_changes` | Read stored changes and continue with a cursor. |
 | `ukrzaliznytsia.get_operational_changes` | Read the separate operational event journal and continue with a cursor. |
+| `ukrzaliznytsia.get_operational_diagnostics` | Inspect source freshness and profile matching, optionally for a train number. |
+
+Use the [verification examples](OPERATIONS.md#повторна-перевірка-в-home-assistant) to compare the schedule with a train's operational matches. Count sensors now publish a number with their localized name and no unit suffix.
 
 `arrive_by` applies to the boarding date. For a deadline after midnight, pass an offset-aware ISO 8601 value in `arrive_by_datetime`. Schedule events include a change ID and compact before/after values. See [entity and action contracts and automation examples](ENTITY_DESIGN.md).
 
