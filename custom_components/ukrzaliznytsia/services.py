@@ -11,6 +11,7 @@ from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import device_registry as dr
 
 from .const import DOMAIN, EVENT_TYPES, SOURCE_URL
+from .operational_profile import OPERATIONAL_EVENT_TYPES
 from .source_parser import KYIV
 
 _PROFILE = {
@@ -84,7 +85,7 @@ def _journey_response(coordinator, data, *, find=False) -> dict:
     else:
         if find:
             filters["ready_at"] = now
-        items = coordinator.journeys(day, direction, **filters)
+        items = coordinator.journeys(day, direction, operational=find, **filters)
     mode = data.get("mode", "all")
     if mode == "first":
         selected = items[:1]
@@ -109,13 +110,33 @@ def _journey_response(coordinator, data, *, find=False) -> dict:
         "search_status": search_status,
         "source_url": SOURCE_URL,
         "operational_status": "unknown",
+        "operational_feed_status": coordinator.operations.feed_status(now)
+        if coordinator.operations
+        else "disabled",
         "total": len(items),
         "truncated": len(items) > len(selected),
-        "journeys": [
-            {**item.to_dict(), "operational_status": "unknown", "delay_minutes": None}
-            for item in selected
-        ],
+        "journeys": [_serialize_journey(coordinator, item, data, now, find) for item in selected],
     }
+
+
+def _serialize_journey(coordinator, item, data, now, find):
+    result = {**item.to_dict(), "operational_status": "unknown", "delay_minutes": None}
+    if operations := coordinator.operations:
+        for pair, leg in zip(result["journeys"], item.journeys, strict=True):
+            if reading := operations.observations_for(item.trip, leg.arrival, now):
+                pair.update(reading.attributes(now))
+        leg = item.recommended
+        if reading := operations.observations_for(item.trip, leg.arrival, now):
+            attributes = reading.attributes(now)
+            result.update(attributes)
+            result["recommended"].update(attributes)
+        if find:
+            walk = data.get("walk_minutes", coordinator.profile.walk_minutes)
+            ready = leg.boarding.departure.astimezone(UTC) - timedelta(
+                minutes=walk + coordinator.profile.buffer_minutes
+            )
+            result["recommended_leave_at"] = ready.astimezone(KYIV).isoformat()
+    return result
 
 
 def _last_boarding(items):
@@ -168,6 +189,43 @@ def register_actions(hass: HomeAssistant) -> None:
             "has_more": len(matched) > len(page),
         }
 
+    async def get_operational_changes(call: ServiceCall) -> dict:
+        coordinator = _coordinator(hass, call.data)
+        fields = call.data
+        if coordinator.operations is not None:
+            entries = coordinator.operations.journal
+        else:
+            # The journal remains readable when the user pauses monitoring.
+            from homeassistant.helpers.storage import Store
+
+            stored = await Store(
+                hass, 1, f"{DOMAIN}.{coordinator.profile.profile_id}.operations"
+            ).async_load()
+            entries = stored.get("journal", []) if stored else []
+        cursor = fields["cursor"]
+        types = fields.get("types")
+        direction = fields.get("direction")
+        matched = [
+            entry
+            for entry in entries
+            if entry["cursor"] > cursor
+            and (types is None or entry["event_type"] in types)
+            and (direction is None or entry["direction"] == direction)
+        ]
+        page = matched[: fields["limit"]]
+        more = len(matched) > len(page)
+        return {
+            "schema_version": 1,
+            "profile_id": coordinator.profile.profile_id,
+            "changes": page,
+            "next_cursor": page[-1]["cursor"]
+            if more
+            else max(cursor, entries[-1]["cursor"] if entries else 0),
+            "oldest_cursor": entries[0]["cursor"] if entries else None,
+            "history_truncated": bool(entries and cursor < entries[0]["cursor"] - 1),
+            "has_more": more,
+        }
+
     schemas = {
         "get_departures": (
             get_departures,
@@ -197,6 +255,18 @@ def register_actions(hass: HomeAssistant) -> None:
                 ),
                 vol.Optional("since"): cv.datetime,
                 vol.Optional("types"): vol.All(cv.ensure_list, [vol.In(EVENT_TYPES)]),
+            },
+        ),
+        "get_operational_changes": (
+            get_operational_changes,
+            {
+                **_PROFILE,
+                vol.Optional("direction"): vol.In(("forward", "reverse")),
+                vol.Optional("cursor", default=0): vol.All(vol.Coerce(int), vol.Range(min=0)),
+                vol.Optional("limit", default=50): vol.All(
+                    vol.Coerce(int), vol.Range(min=1, max=100)
+                ),
+                vol.Optional("types"): vol.All(cv.ensure_list, [vol.In(OPERATIONAL_EVENT_TYPES)]),
             },
         ),
     }

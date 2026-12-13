@@ -13,6 +13,7 @@ Unofficial integration for planning Ukrainian suburban rail commutes and monitor
 - Scheduled timetable comparisons, stale and partial data indicators, and a persistent change journal with a cursor.
 - Home Assistant entities, action responses, and change events. English and Ukrainian interface translations.
 - An upcoming departures sensor per enabled direction. Use it in templates or with the optional M3 Departures Card.
+- Optional UZ Vezemo monitoring for matched cancellations and station-specific arrival forecasts.
 
 ## Install with Marketplace
 
@@ -21,14 +22,14 @@ Unofficial integration for planning Ukrainian suburban rail commutes and monitor
 Home Assistant 2026.12 uses the built-in Marketplace, which replaced HACS and reads the same repository format.
 
 1. Open **Settings → Marketplace → Add from link** and enter `https://github.com/rodion981/ha-ukrzaliznytsia`. Connect GitHub in the Marketplace if prompted. Select **Integration** if asked.
-2. Open the repository, choose **⋮ → Install another version**, and select `v0.1.2`.
+2. Open the repository, choose **⋮ → Install another version**, and select `v0.2.0`.
 3. Install and restart Home Assistant. Go to **Settings → Devices & services → Add integration**, search for **Ukrzaliznytsia**, and create a profile.
 
 The [legacy HACS link](https://my.home-assistant.io/redirect/hacs_repository/?owner=rodion981&repository=ha-ukrzaliznytsia&category=integration) opens Marketplace on supported Home Assistant versions.
 
 ### Manual installation
 
-Download the [source archive for v0.1.2](https://github.com/rodion981/ha-ukrzaliznytsia/archive/refs/tags/v0.1.2.zip). Copy the entire `custom_components/ukrzaliznytsia` directory into `<HA configuration>/custom_components/`, restart, and add the integration from **Devices & services**. No YAML configuration is required.
+Download the [source archive for v0.2.0](https://github.com/rodion981/ha-ukrzaliznytsia/archive/refs/tags/v0.2.0.zip). Copy the entire `custom_components/ukrzaliznytsia` directory into `<HA configuration>/custom_components/`, restart, and add the integration from **Devices & services**. No YAML configuration is required.
 
 ### Update
 
@@ -37,6 +38,8 @@ Use **Settings → Updates** or the repository page, select the release, and res
 ## Configure a commute profile
 
 Search for `Ірпінь` as the origin and `Святошин, Київ-Пасажирський` as the destinations. Select one or more stations, configure the return direction, and enter your actual walk time and departure buffer. Search again with a second profile for an independent commute. The first valid sync sets the baseline silently.
+
+Enable **Operational monitoring (UZ Vezemo)** in the profile options if you want live observations. Arrival forecasts are specific to the matched station. Reachability and when to leave still use the scheduled departure. A positively matched cancellation stays visible on the board and is omitted from journey recommendations. Existing profiles start with monitoring off. [Source research and matching rules](OPERATIONS.md)
 
 ## Entities, actions, and events
 
@@ -47,6 +50,7 @@ Each direction offers the next reachable train, planned departure and arrival, c
 | `ukrzaliznytsia.get_departures` | Read planned trips for a day, including first or last departure. |
 | `ukrzaliznytsia.find_journeys` | Find reachable trips within a time window or arrival deadline. |
 | `ukrzaliznytsia.get_schedule_changes` | Read stored changes and continue with a cursor. |
+| `ukrzaliznytsia.get_operational_changes` | Read the separate operational event journal and continue with a cursor. |
 
 `arrive_by` applies to the boarding date. For a deadline after midnight, pass an offset-aware ISO 8601 value in `arrive_by_datetime`. Schedule events include a change ID and compact before/after values. See [entity and action contracts and automation examples](ENTITY_DESIGN.md).
 
@@ -59,23 +63,25 @@ type: custom:m3-departures-card
 entity: sensor.irpin_kyiv_upcoming_departures_to_destination
 name: Irpin to Kyiv
 max: 8
+show_hero: false
 ```
 
 ```yaml
 type: custom:m3-departures-card
 entity: sensor.irpin_kyiv_upcoming_departures_back_to_origin
 max: 8
+show_hero: false
 fields:
   list: departures
   planned_time: planned_departure
   stop: boarding_station
 ```
 
-The first example uses automatic detection. The second maps the boarding stop. Each board shows up to eight trains from the cached timetable, with the earliest upcoming boarding per train. Leave `walking_time` unset in the card to use the profile's walk time plus departure buffer. A card setting overrides that total. The card checks reachability for the displayed boarding. Use `find_journeys` to check whether you can still board the same train at a later stop. `schedule_status` on the sensor distinguishes stale, partial, and unavailable data. The card itself does not show this status. Arrival options are available in the sensor attributes.
+The first example uses automatic detection. The second maps the boarding stop, which is visible in the hero when enabled. Each board shows up to eight trains from the cached timetable, with the earliest upcoming boarding per train. Leave `walking_time` unset to use the profile's walk time plus departure buffer. The card checks reachability for the displayed boarding. Use `find_journeys` to check a later boarding stop. Arrival forecasts are shown as notes in the list, which is why both examples disable the hero. Arrival options and `schedule_status` are available on the sensor.
 
 ## Limits and issue reports
 
-The verified corridor is Irpin ↔ Sviatoshyn / Kyiv-Pasazhyrskyi on selected dates. Coverage elsewhere depends on the public timetable. This release provides planned schedules. Live delays, confirmation of cancellations, and a Kyiv City Express adapter are not implemented. A partial result can omit trains. The 30-day horizon has not been validated under sustained load. [Pilot and evidence](PILOT.md)
+The verified corridor is Irpin ↔ Sviatoshyn / Kyiv-Pasazhyrskyi on selected dates. Other corridors depend on the public schedules and whether operational records can be matched. No matching observation means operational status is unknown. Departure predictions, automatic reinstatement, partial cancellations, Telegram monitoring, and a Kyiv City Express adapter are outside this preview. The 30-day horizon has not been validated under sustained load. [Operational evidence](OPERATIONS.md) · [Schedule pilot](PILOT.md)
 
 Report a problem in [GitHub Issues](https://github.com/rodion981/ha-ukrzaliznytsia/issues). Include your Home Assistant and integration versions, the affected station pair and date, and reproduction steps. Remove credentials and private configuration from any logs.
 

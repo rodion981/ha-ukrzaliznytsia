@@ -1,6 +1,6 @@
 """Select and group direct journeys without Home Assistant dependencies."""
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from datetime import UTC, date, datetime, time, timedelta
 
 from .model import Journey, JourneyGroup, Profile, Trip
@@ -25,6 +25,7 @@ def plan(
     sort: str = "departure",
     walk_minutes: int | None = None,
     excluded: frozenset[str] = frozenset(),
+    expected_arrivals: Mapping[tuple[str, int], datetime] | None = None,
 ) -> tuple[JourneyGroup, ...]:
     """Return one group per instance, with every valid boarding/alighting pair.
 
@@ -102,22 +103,25 @@ def plan(
                     or arrival.arrival is None
                 ):
                     continue
-                if deadline is not None and _instant(arrival.arrival) > _instant(deadline):
+                expected = (expected_arrivals or {}).get((trip.instance_id, arrival.sequence))
+                if deadline is not None and _instant(expected or arrival.arrival) > _instant(
+                    deadline
+                ):
                     continue
                 elapsed = (_instant(arrival.arrival) - _instant(departure)).total_seconds()
                 if elapsed < 0:
                     continue
-                journey = Journey(boarding, arrival, elapsed)
+                journey = Journey(boarding, arrival, elapsed, expected)
                 _, pairs = grouped.setdefault(trip.instance_id, (trip, {}))
                 pairs.setdefault((boarding.sequence, arrival.sequence), journey)
 
     def key(journey: Journey) -> tuple:
         departure = _instant(journey.boarding.departure)
-        arrival = _instant(journey.arrival.arrival)
+        arrival = _instant(journey.expected_arrival or journey.arrival.arrival)
         primary = {
             "departure": departure,
             "arrival": arrival,
-            "duration": journey.duration_seconds,
+            "duration": (arrival - departure).total_seconds(),
         }[sort]
         return (
             primary,

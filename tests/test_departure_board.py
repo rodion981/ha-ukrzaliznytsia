@@ -30,7 +30,9 @@ def make_trip(instance, *stops):
 
 def board_source(trips, statuses=("fresh", "fresh")):
     profile = Profile("commute", "Demo", ("irpin",), ("sv", "kyiv"), 15, 5)
-    coordinator = Mock(profile=profile, horizon=len(statuses), last_update_success=True)
+    coordinator = Mock(
+        profile=profile, horizon=len(statuses), last_update_success=True, operations=None
+    )
     coordinator.journeys.side_effect = lambda day, direction: plan(
         trips, profile, day=day, direction=direction
     )

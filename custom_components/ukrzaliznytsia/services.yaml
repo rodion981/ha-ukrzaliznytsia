@@ -123,3 +123,36 @@ get_schedule_changes:
           min: 1
           max: 100
           mode: box
+get_operational_changes:
+  fields:
+    device_id:
+      selector:
+        device:
+          integration: ukrzaliznytsia
+    profile_id:
+      selector:
+        text:
+    direction:
+      selector:
+        select:
+          options: [forward, reverse]
+          translation_key: direction
+    cursor:
+      default: 0
+      selector:
+        number:
+          min: 0
+          mode: box
+    types:
+      selector:
+        select:
+          options: [train_delayed, train_delay_changed, train_cancelled]
+          multiple: true
+          translation_key: operational_category
+    limit:
+      default: 50
+      selector:
+        number:
+          min: 1
+          max: 100
+          mode: box

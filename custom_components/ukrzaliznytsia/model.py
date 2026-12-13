@@ -43,6 +43,7 @@ class Journey:
     boarding: StopTime
     arrival: StopTime
     duration_seconds: float
+    expected_arrival: datetime | None = None
 
     def to_dict(self) -> dict:
         return {

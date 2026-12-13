@@ -152,6 +152,7 @@ class ProfileCoordinator(DataUpdateCoordinator[dict[date, str]]):
         )
         self.entry = entry
         self.client = client
+        self.operations = None
         self.horizon = entry.data.get("horizon", DEFAULT_HORIZON)
         self.categories = set(entry.data.get("categories", EVENT_TYPES))
         self.store = Store(hass, 1, f"{DOMAIN}.{entry.entry_id}", atomic_writes=True)
@@ -290,7 +291,7 @@ class ProfileCoordinator(DataUpdateCoordinator[dict[date, str]]):
             key=("fresh", "stale", "partial", "unavailable").index,
         )
 
-    def journeys(self, day: date, direction: str, *, snapshot=None, **filters):
+    def journeys(self, day: date, direction: str, *, snapshot=None, operational=False, **filters):
         # Boarding on the non-anchor side may precede an anchor stop after midnight.
         primary = self.cached if snapshot is None else snapshot
         trips = {}
@@ -310,6 +311,12 @@ class ProfileCoordinator(DataUpdateCoordinator[dict[date, str]]):
             filters["from_time"] = time.fromisoformat(self.entry.data["from_time"])
         if self.entry.data.get("to_time") and "to_time" not in filters:
             filters["to_time"] = time.fromisoformat(self.entry.data["to_time"])
+        if operational and self.operations is not None:
+            now = datetime.now(UTC)
+            filters["excluded"] = filters.get(
+                "excluded", frozenset()
+            ) | self.operations.cancellations(trips.values(), now)
+            filters["expected_arrivals"] = self.operations.expected_arrivals(trips.values(), now)
         return plan(trips.values(), self.profile, day=day, direction=direction, **filters)
 
     def _records(self, day: date, direction: str, snapshot, baseline: dict) -> dict:
@@ -364,7 +371,7 @@ class ProfileCoordinator(DataUpdateCoordinator[dict[date, str]]):
             limit = min(limit, (deadline.astimezone(KYIV).date() - now.date()).days + 1)
         for offset in range(limit):
             day = now.date() + timedelta(days=offset)
-            groups = self.journeys(day, direction, ready_at=now, **filters)
+            groups = self.journeys(day, direction, ready_at=now, operational=True, **filters)
             if groups:
                 return day, groups
         return now.date(), ()

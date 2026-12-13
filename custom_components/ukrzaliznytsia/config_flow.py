@@ -23,6 +23,9 @@ def _settings(defaults):
                 vol.Coerce(int), vol.Range(min=0, max=1440)
             ),
             vol.Required("reverse", default=defaults.get("reverse", True)): bool,
+            vol.Optional(
+                "operational_monitoring", default=defaults.get("operational_monitoring", False)
+            ): bool,
             vol.Required("horizon", default=defaults.get("horizon", DEFAULT_HORIZON)): vol.All(
                 vol.Coerce(int), vol.Range(min=1, max=MAX_HORIZON)
             ),

@@ -6,6 +6,7 @@ from homeassistant.helpers.dispatcher import async_dispatcher_connect
 
 from .const import EVENT_TYPES
 from .entity import profile_device
+from .operational_profile import OPERATIONAL_EVENT_TYPES
 
 
 def _compact(value):
@@ -37,7 +38,38 @@ def _compact(value):
 
 
 async def async_setup_entry(hass, entry, async_add_entities):
-    async_add_entities([ScheduleChangeEvent(entry.runtime_data)])
+    coordinator = entry.runtime_data
+    entities = [ScheduleChangeEvent(coordinator)]
+    if coordinator.operations is not None:
+        entities.append(OperationalChangeEvent(coordinator))
+    async_add_entities(entities)
+
+
+class OperationalChangeEvent(EventEntity):
+    """Notify about a committed, positively matched operational transition."""
+
+    _attr_has_entity_name = True
+    _attr_translation_key = "operational_change"
+    _attr_icon = "mdi:train-alert"
+    _attr_event_types = list(OPERATIONAL_EVENT_TYPES)
+
+    def __init__(self, coordinator):
+        self._operations = coordinator.operations
+        self._attr_unique_id = f"{coordinator.profile.profile_id}_operational_change"
+        self._attr_device_info = profile_device(coordinator)
+
+    async def async_added_to_hass(self):
+        await super().async_added_to_hass()
+        self.async_on_remove(
+            async_dispatcher_connect(self.hass, self._operations.signal, self._change)
+        )
+
+    @callback
+    def _change(self, event):
+        attributes = dict(event)
+        event_type = attributes.pop("event_type")
+        self._trigger_event(event_type, attributes)
+        self.async_write_ha_state()
 
 
 class ScheduleChangeEvent(EventEntity):

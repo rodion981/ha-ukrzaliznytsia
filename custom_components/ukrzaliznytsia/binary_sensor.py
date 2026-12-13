@@ -26,7 +26,7 @@ class AvailableSensor(ProfileEntity, BinarySensorEntity):
     @property
     def is_on(self):
         now = datetime.now(KYIV)
-        if self.coordinator.journeys(now.date(), self.direction, ready_at=now):
+        if self.coordinator.journeys(now.date(), self.direction, ready_at=now, operational=True):
             return True
         if self.coordinator.direction_status(now.date(), self.direction) == "fresh":
             return False

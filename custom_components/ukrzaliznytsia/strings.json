@@ -27,7 +27,11 @@
           "interval_minutes": "Update interval (minutes)",
           "from_time": "Window start (HH:MM, optional)",
           "to_time": "Window end (HH:MM, optional)",
-          "categories": "Change categories"
+          "categories": "Change categories",
+          "operational_monitoring": "Enable operational monitoring (UZ Vezemo)"
+        },
+        "data_description": {
+          "operational_monitoring": "Periodically read the public departure status board. Planned schedules remain available when this option is off."
         }
       }
     },
@@ -58,7 +62,11 @@
           "interval_minutes": "Update interval (minutes)",
           "from_time": "Window start (HH:MM, optional)",
           "to_time": "Window end (HH:MM, optional)",
-          "categories": "Change categories"
+          "categories": "Change categories",
+          "operational_monitoring": "Enable operational monitoring (UZ Vezemo)"
+        },
+        "data_description": {
+          "operational_monitoring": "Periodically read the public departure status board. Planned schedules remain available when this option is off."
         }
       },
       "station_search": {
@@ -118,6 +126,13 @@
         "departure": "Departure",
         "arrival": "Arrival",
         "duration": "Duration"
+      }
+    },
+    "operational_category": {
+      "options": {
+        "train_delayed": "Arrival delay reported",
+        "train_delay_changed": "Arrival delay changed",
+        "train_cancelled": "Train cancelled"
       }
     }
   },
@@ -180,6 +195,14 @@
       },
       "last_departure_reverse": {
         "name": "Last departure (back to origin)"
+      },
+      "operational_freshness": {
+        "name": "Operational feed freshness",
+        "state": {
+          "fresh": "Fresh",
+          "stale": "Stale",
+          "unavailable": "Unavailable"
+        }
       }
     },
     "binary_sensor": {
@@ -201,6 +224,14 @@
           "stops_changed": "Stops changed",
           "first_changed": "First train changed",
           "last_changed": "Last train changed"
+        }
+      },
+      "operational_change": {
+        "name": "Operational change",
+        "state": {
+          "train_delayed": "Arrival delay reported",
+          "train_delay_changed": "Arrival delay changed",
+          "train_cancelled": "Train cancelled"
         }
       }
     }
@@ -307,6 +338,31 @@
         },
         "since": {
           "name": "Since"
+        },
+        "types": {
+          "name": "Change types"
+        }
+      }
+    },
+    "get_operational_changes": {
+      "name": "Read operational changes",
+      "description": "Read persisted operational changes separately from timetable changes.",
+      "fields": {
+        "device_id": {
+          "name": "Profile",
+          "description": "Profile"
+        },
+        "profile_id": {
+          "name": "Profile ID"
+        },
+        "direction": {
+          "name": "Direction"
+        },
+        "cursor": {
+          "name": "Cursor"
+        },
+        "limit": {
+          "name": "Limit"
         },
         "types": {
           "name": "Change types"

@@ -25,6 +25,14 @@ _DIRECTIONAL = (
 )
 _BOARD = SensorEntityDescription(key="departures", icon="mdi:timetable")
 _BOARD_LIMIT = 8
+_OPERATIONAL = SensorEntityDescription(
+    key="operational_freshness",
+    icon="mdi:train-alert",
+    device_class=SensorDeviceClass.ENUM,
+    options=["fresh", "stale", "unavailable"],
+    entity_category=EntityCategory.DIAGNOSTIC,
+    entity_registry_enabled_default=False,
+)
 _PROFILE = (
     SensorEntityDescription(
         key="freshness",
@@ -55,6 +63,7 @@ async def async_setup_entry(hass, entry, async_add_entities):
             DepartureBoardSensor(coordinator, _BOARD, direction)
             for direction in coordinator.directions
         ]
+        + ([TimetableSensor(coordinator, _OPERATIONAL)] if coordinator.operations else [])
     )
 
 
@@ -65,6 +74,7 @@ def _departure_board(coordinator, direction, now):
     today = now.astimezone(KYIV).date()
     threshold = now.astimezone(UTC)
     walk = coordinator.profile.walk_minutes + coordinator.profile.buffer_minutes
+    operations = coordinator.operations
     for offset in range(coordinator.horizon):
         day = today + timedelta(days=offset)
         daily = []
@@ -87,14 +97,16 @@ def _departure_board(coordinator, direction, now):
             for leg in group.journeys:
                 if leg.boarding.sequence == boarding.sequence:
                     stop = leg.arrival
-                    options.setdefault(
-                        (stop.station_id, stop.arrival.isoformat()),
-                        {
-                            "station_id": stop.station_id,
-                            "station": stop.station_name or stop.station_id,
-                            "arrival_time": stop.arrival.isoformat(),
-                        },
-                    )
+                    option = {
+                        "station_id": stop.station_id,
+                        "station": stop.station_name or stop.station_id,
+                        "arrival_time": stop.arrival.isoformat(),
+                    }
+                    if operations and (
+                        arrival := operations.observations_for(group.trip, stop, now)
+                    ):
+                        option.update(arrival.attributes(now))
+                    options.setdefault((stop.station_id, stop.arrival.isoformat()), option)
             seen.add(group.trip.instance_id)
             row = {
                 "line": group.trip.number,
@@ -107,11 +119,37 @@ def _departure_board(coordinator, direction, now):
                 "instance_id": group.trip.instance_id,
                 "walking_time": walk,
             }
+            if operations and (
+                update := operations.observations_for(group.trip, selected.arrival, now)
+            ):
+                details = update.attributes(now)
+                row["operational_status"] = details["operational_status"]
+                if details["operational_status"] == "cancelled":
+                    row["cancelled"] = True
+                elif details["expected_arrival"]:
+                    row["expected_arrival"] = details["expected_arrival"]
+            if operations and (
+                note := _arrival_note(options.values(), coordinator.hass.config.language)
+            ):
+                row["notes"] = [note]
             daily.append((boarding.departure.astimezone(UTC), group.trip.instance_id, row))
         rows.extend(row for _, _, row in sorted(daily))
         if len(rows) >= _BOARD_LIMIT:
             break
     return rows[:_BOARD_LIMIT], coordinator.search_status(today, day, direction)
+
+
+def _arrival_note(options, language):
+    """Summarize arrival forecasts without populating M3's departure-time fields."""
+    prefix, unit = ("Прогноз прибуття", "хв") if language == "uk" else ("Expected arrival", "min")
+    forecasts = []
+    for option in options:
+        if time := option.get("expected_arrival"):
+            clock = datetime.fromisoformat(time).astimezone(KYIV).strftime("%H:%M")
+            forecasts.append(f"{option['station']} {clock} (+{option['delay_minutes']} {unit})")
+            if len(forecasts) == 3:
+                break
+    return f"{prefix} {' · '.join(forecasts)}" if forecasts else None
 
 
 class DepartureBoardSensor(ProfileEntity, SensorEntity):
@@ -137,11 +175,14 @@ class DepartureBoardSensor(ProfileEntity, SensorEntity):
 
     @property
     def extra_state_attributes(self):
-        return {
+        result = {
             "departures": self._departures,
             "schedule_status": self._schedule_status,
             "operational_status": "unknown",
         }
+        if operations := self.coordinator.operations:
+            result["operational_feed_status"] = operations.feed_status(datetime.now(UTC))
+        return result
 
     @callback
     def _handle_coordinator_update(self):
@@ -165,6 +206,8 @@ class TimetableSensor(ProfileEntity, SensorEntity):
             return self.coordinator.last_sync
         if key == "freshness":
             return self.coordinator.data.get(day, "unavailable")
+        if key == "operational_freshness":
+            return self.coordinator.operations.feed_status(now)
         if key == "count_tomorrow":
             day += timedelta(days=1)
         status = self.coordinator.direction_status(day, self.direction)
@@ -197,6 +240,15 @@ class TimetableSensor(ProfileEntity, SensorEntity):
 
     @property
     def extra_state_attributes(self):
+        operations = self.coordinator.operations
+        if self.entity_description.key == "operational_freshness":
+            feed = operations.feed
+            return {
+                "source_available": feed.last_update_success and feed.last_success is not None,
+                "last_success": feed.last_success.isoformat() if feed.last_success else None,
+                "ambiguous_matches": operations.ambiguous,
+                "unmatched_observations": operations.unmatched,
+            }
         if self.entity_description.key == "freshness":
             return {
                 "operational_status": "unknown",
@@ -221,4 +273,8 @@ class TimetableSensor(ProfileEntity, SensorEntity):
                 boarding_station_id=item.recommended.boarding.station_id,
                 arrival_station_id=item.recommended.arrival.station_id,
             )
+            if operations and (
+                update := operations.observations_for(item.trip, item.recommended.arrival, now)
+            ):
+                attributes.update(update.attributes(now))
         return attributes

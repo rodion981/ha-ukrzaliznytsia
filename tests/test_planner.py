@@ -194,6 +194,7 @@ class PlannerTests(unittest.TestCase):
         class Coordinator:
             horizon = 2
             directions = ("forward",)
+            operations = None
             profile = SimpleNamespace(profile_id="p")
 
             def next_journeys(self, now, direction, **filters):
@@ -224,7 +225,7 @@ class PlannerTests(unittest.TestCase):
         )
         coordinator = SimpleNamespace(
             horizon=2,
-            journeys=lambda day, direction, **filters: plan(
+            journeys=lambda day, direction, operational=False, **filters: plan(
                 [trip], self.profile, day=day, direction=direction, **filters
             ),
         )

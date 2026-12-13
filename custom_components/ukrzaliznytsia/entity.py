@@ -36,7 +36,7 @@ class ProfileEntity(CoordinatorEntity):
 
     async def async_added_to_hass(self):
         await super().async_added_to_hass()
-        if self.direction or self.entity_description.key == "freshness":
+        if self.direction or self.entity_description.key in {"freshness", "operational_freshness"}:
             self.async_on_remove(
                 async_track_time_interval(self.hass, self._tick, timedelta(minutes=1))
             )

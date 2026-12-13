@@ -27,7 +27,11 @@
           "interval_minutes": "Інтервал оновлення (хвилин)",
           "from_time": "Початок вікна (ГГ:ХХ, необов'язково)",
           "to_time": "Кінець вікна (ГГ:ХХ, необов'язково)",
-          "categories": "Категорії змін"
+          "categories": "Категорії змін",
+          "operational_monitoring": "Оперативний моніторинг (УЗ Веземо)"
+        },
+        "data_description": {
+          "operational_monitoring": "Періодично читати публічне табло стану руху. Планові розклади доступні й без цього параметра."
         }
       }
     },
@@ -58,7 +62,11 @@
           "interval_minutes": "Інтервал оновлення (хвилин)",
           "from_time": "Початок вікна (ГГ:ХХ, необов'язково)",
           "to_time": "Кінець вікна (ГГ:ХХ, необов'язково)",
-          "categories": "Категорії змін"
+          "categories": "Категорії змін",
+          "operational_monitoring": "Оперативний моніторинг (УЗ Веземо)"
+        },
+        "data_description": {
+          "operational_monitoring": "Періодично читати публічне табло стану руху. Планові розклади доступні й без цього параметра."
         }
       },
       "station_search": {
@@ -118,6 +126,13 @@
         "departure": "Відправлення",
         "arrival": "Прибуття",
         "duration": "Тривалість"
+      }
+    },
+    "operational_category": {
+      "options": {
+        "train_delayed": "Повідомлено про затримку прибуття",
+        "train_delay_changed": "Змінилася затримка прибуття",
+        "train_cancelled": "Рейс скасовано"
       }
     }
   },
@@ -180,6 +195,14 @@
       },
       "last_departure_reverse": {
         "name": "Останнє відправлення (назад до станції відправлення)"
+      },
+      "operational_freshness": {
+        "name": "Актуальність оперативного джерела",
+        "state": {
+          "fresh": "Актуальні",
+          "stale": "Застарілі",
+          "unavailable": "Недоступні"
+        }
       }
     },
     "binary_sensor": {
@@ -201,6 +224,14 @@
           "stops_changed": "Змінено зупинки",
           "first_changed": "Змінено перший рейс",
           "last_changed": "Змінено останній рейс"
+        }
+      },
+      "operational_change": {
+        "name": "Оперативна зміна",
+        "state": {
+          "train_delayed": "Повідомлено про затримку прибуття",
+          "train_delay_changed": "Змінилася затримка прибуття",
+          "train_cancelled": "Рейс скасовано"
         }
       }
     }
@@ -307,6 +338,31 @@
         },
         "since": {
           "name": "Починаючи з"
+        },
+        "types": {
+          "name": "Типи змін"
+        }
+      }
+    },
+    "get_operational_changes": {
+      "name": "Прочитати оперативні зміни",
+      "description": "Прочитати збережені оперативні зміни окремо від змін розкладу.",
+      "fields": {
+        "device_id": {
+          "name": "Профіль",
+          "description": "Профіль"
+        },
+        "profile_id": {
+          "name": "ID профілю"
+        },
+        "direction": {
+          "name": "Напрямок"
+        },
+        "cursor": {
+          "name": "Курсор"
+        },
+        "limit": {
+          "name": "Обмеження"
         },
         "types": {
           "name": "Типи змін"

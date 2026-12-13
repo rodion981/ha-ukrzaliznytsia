@@ -13,6 +13,7 @@ from custom_components.ukrzaliznytsia.client import Schedule
 from custom_components.ukrzaliznytsia.const import DOMAIN, EVENT_TYPES
 from custom_components.ukrzaliznytsia.model import StopTime, Trip
 from custom_components.ukrzaliznytsia.source_parser import KYIV
+from custom_components.ukrzaliznytsia.vezemo import VezemoObservation, VezemoSnapshot
 
 
 def test_home_assistant_profile_and_durable_changes(tmp_path):
@@ -60,9 +61,9 @@ def test_home_assistant_profile_and_durable_changes(tmp_path):
                 "6614",
                 day,
                 (
-                    StopTime("88", 1, None, boarding),
-                    StopTime("85", 2, s, s),
-                    StopTime("2", 3, kyiv, None),
+                    StopTime("88", 1, None, boarding, station_name="Ірпінь"),
+                    StopTime("85", 2, s, s, station_name="Святошин"),
+                    StopTime("2", 3, kyiv, None, station_name="Київ-Пас. (Приміський)"),
                 ),
             )
             previous = day - timedelta(days=1)
@@ -274,6 +275,50 @@ def test_home_assistant_profile_and_durable_changes(tmp_path):
             await active.async_refresh()
             assert client.requested == [today + timedelta(days=n) for n in (0, 1, 2, 3, 6, 7, 8, 9)]
             assert active.direction_status(today + timedelta(days=8), "reverse") == "fresh"
+            # An existing v0.1.2 entry loads without an operational setting, then opts in.
+            legacy = {
+                key: value for key, value in entry.data.items() if key != "operational_monitoring"
+            }
+            hass.config_entries.async_update_entry(entry, data=legacy)
+            await hass.async_block_till_done(wait_background_tasks=True)
+            assert entry.runtime_data.operations is None
+            feed_time = datetime.combine(today, time(1), KYIV)
+            future = today + timedelta(days=1)
+            simulated = Mock(
+                data=VezemoSnapshot(
+                    feed_time,
+                    feed_time,
+                    (
+                        VezemoObservation(
+                            "6614", future, "Ірпінь", "Київ-Пас. (Приміський)", "cancelled"
+                        ),
+                    ),
+                ),
+                last_update_success=True,
+                last_success=feed_time,
+            )
+            hass.data[DOMAIN]["operational_feed"] = simulated
+            existing_changes = (await call("get_schedule_changes"))["changes"]
+            hass.config_entries.async_update_entry(
+                entry, data={**legacy, "operational_monitoring": True, "horizon": 3}
+            )
+            await hass.async_block_till_done(wait_background_tasks=True)
+            active = entry.runtime_data
+            assert active.operations is not None
+            assert (await call("get_operational_changes"))["changes"] == []
+            assert (await call("get_schedule_changes"))["changes"] == existing_changes
+            planned = await call("get_departures", date=future.isoformat())
+            assert planned["total"] == 1
+            assert planned["journeys"][0]["operational_status"] == "cancelled"
+            assert (await call("find_journeys", date=future.isoformat()))["total"] == 0
+            board = hass.states.get(board_ids["forward"])
+            assert any(item.get("cancelled") for item in board.attributes["departures"])
+            assert (
+                registry.async_get_entity_id(
+                    "sensor", DOMAIN, f"{entry.entry_id}_forward_count_today"
+                )
+                == count_id
+            )
             path = tmp_path / ".storage" / f"{DOMAIN}.{entry.entry_id}"
             assert path.is_file()
             io = active.store._io
