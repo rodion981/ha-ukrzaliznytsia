@@ -73,6 +73,62 @@ def test_legacy_partial_rechecks_verified_edition_and_preserves_unrelated_work()
     asyncio.run(check())
 
 
+def test_near_boards_keep_their_share_before_train_details():
+    client = TimetableClient(Mock())
+    profile = replace(
+        PROFILE, origins=tuple(map(str, range(7))), destinations=tuple(map(str, range(7, 14)))
+    )
+    days = [DAY + timedelta(days=i) for i in range(4)]
+    budget = RequestAllowance(32, "near")
+    reserve = client.near_board_reserve(profile, days, budget.remaining)
+    assert reserve == 21
+    assert client.near_board_reserve(PROFILE, days, 32) == 0
+    with request_budget(budget, reserve=reserve):
+        assert budget.remaining == 11  # seven boards and at most four other requests
+        budget.remaining -= 11
+    assert budget.remaining == 21
+    assert client.near_board_reserve(profile, days, 27) == 0
+    now = source.monotonic()
+    client._cache["board", "0", days[1]] = (now + 72 * 3600, ())
+    client._cache["board", "1", days[1]] = (now + 68 * 3600, ())
+    assert client.near_board_reserve(profile, days, 27) == 20
+    assert client.near_board_reserve(profile, days[-1:], 7) == 0
+
+
+def test_wide_near_scan_verifies_boards_before_consuming_all_details():
+    async def check():
+        session = Mock()
+        session.get.return_value = AsyncMock()
+        response = session.get.return_value.__aenter__.return_value
+        response.status = 200
+
+        async def body(_):
+            yield b"body"
+
+        response.content.iter_chunked = body
+        client = TimetableClient(session)
+        profile = replace(PROFILE, origins=("1", "2"), destinations=("82", "83"))
+        days = [DAY, DAY + timedelta(days=1)]
+        budget = RequestAllowance(4, "near", "north")
+        with (
+            patch.object(source, "parse_board", return_value=(ROW,)),
+            patch.object(source, "parse_train", return_value=ROUTE) as details,
+            patch.object(source.asyncio, "sleep", new_callable=AsyncMock),
+        ):
+            for i, day in enumerate(days):
+                reserve = client.near_board_reserve(profile, days[i:], budget.remaining)
+                with request_budget(budget, reserve=reserve):
+                    result = await client.schedule(profile, day)
+                assert not result.complete
+                assert "station_board_unverified" not in result.issues
+                assert client.progress(profile, day)["board_unverified"] == 0
+            details.assert_not_called()
+            assert session.get.call_count == 4
+            assert budget.remaining == 0
+
+    asyncio.run(check())
+
+
 def test_cross_phase_board_ttl_and_empty_owner():
     async def check():
         client = TimetableClient(Mock())

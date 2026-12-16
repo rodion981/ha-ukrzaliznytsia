@@ -417,6 +417,17 @@ class OperationalProfile:
         if isinstance(self.feed, OperationalFeed):
             summary.update(self.feed.request_diagnostics())
         if include_rejections:
+            # Retain one example per train in the action response only. A later
+            # drill-down can otherwise see a different publication.
+            samples = summary["route_mismatch_samples"] = []
+            if result and state == "matched":
+                for num, candidates in result.candidate_rejections.items():
+                    for candidate in candidates:
+                        if candidate["reason"] == "route_mismatch":
+                            samples.append({"train_number": num, **candidate})
+                            break
+                    if len(samples) == 12:
+                        break
             summary["relevant_rejections"] = (
                 [
                     {"train_number": num, "reasons": reasons}

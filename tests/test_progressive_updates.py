@@ -156,6 +156,25 @@ def test_failed_station_board_preserves_scan_progress():
     asyncio.run(exercise())
 
 
+def test_no_pending_candidates_does_not_hide_unverified_board_budget():
+    async def exercise():
+        client = TimetableClient(Mock())
+        profile = Profile("hub", "Hub", ("1",), ("2",))
+        client.board = AsyncMock(
+            side_effect=RequestBudgetExhausted("refresh phase budget exhausted")
+        )
+        result = await client.schedule(profile, DAY)
+        progress = client.progress(profile, DAY)
+        assert not result.complete
+        assert "station_board_unverified" in result.issues
+        assert progress["pending"] == 0
+        assert progress["board_total"] == progress["board_unverified"] == 1
+        assert progress["board_budget_exhausted"] == 1
+        assert progress["state"] == "deferred"
+
+    asyncio.run(exercise())
+
+
 def test_unknown_category_on_wrong_direction_does_not_block_completeness():
     async def exercise():
         client = TimetableClient(Mock())

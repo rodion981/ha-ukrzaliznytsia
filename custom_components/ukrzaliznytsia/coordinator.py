@@ -639,8 +639,16 @@ class ProfileCoordinator(DataUpdateCoordinator[dict[date, str]]):
                 return allowance
             return RequestAllowance(limit, phase)
 
-        with request_budget(share("near", 64)):
-            for day in near_queue:
+        near_budget = share("near", 64)
+        for index, day in enumerate(near_queue):
+            reserve = (
+                self.client.near_board_reserve(
+                    self.profile, near_queue[index:], near_budget.remaining
+                )
+                if adaptive
+                else 0
+            )
+            with request_budget(near_budget, reserve=reserve):
                 await read_anchor(day)
         with request_budget(share("far", 10)):
             for day in distant:

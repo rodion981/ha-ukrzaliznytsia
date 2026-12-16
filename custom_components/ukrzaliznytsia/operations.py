@@ -132,7 +132,10 @@ def _rejected_candidate(trip, row, reason, partial):
         "reason": reason,
         "schedule_status": "partial" if partial else "complete_snapshot",
         "schedule": _route_evidence((first.station_name, last.station_name), last.arrival),
-        "operational": _route_evidence((row.origin, row.destination), row.planned_terminal),
+        "operational": {
+            **_route_evidence((row.origin, row.destination), row.planned_terminal),
+            "service_date": row.service_date.isoformat() if row.service_date else None,
+        },
     }
 
 

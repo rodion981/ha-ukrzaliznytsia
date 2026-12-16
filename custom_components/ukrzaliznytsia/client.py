@@ -82,13 +82,15 @@ _ALLOWANCE: ContextVar[RequestAllowance | None] = ContextVar(
 
 
 @contextmanager
-def request_budget(allowance: RequestAllowance) -> Iterator[None]:
+def request_budget(allowance: RequestAllowance, *, reserve: int = 0) -> Iterator[None]:
     """Reserve a share of the hourly budget for the other refresh phases."""
+    allowance.remaining -= reserve
     token = _ALLOWANCE.set(allowance)
     try:
         yield
     finally:
         _ALLOWANCE.reset(token)
+        allowance.remaining += reserve
 
 
 @dataclass
@@ -232,6 +234,24 @@ class TimetableClient:
         spent = sum(1 for _, kind, pid in self._charges if (kind, pid) == (phase, owner))
         window = min(72, max(12, ceil(width * count / cap) * 2 + 2)) if phase == "far" else 3
         return RequestAllowance(max(0, quota - spent), phase, owner, window)
+
+    def near_board_reserve(self, profile, days, remaining):
+        """Protect later near boards from detail requests if the boards fit together."""
+        if len(days) < 2 or not remaining:
+            return 0
+        anchors = min((profile.origins, profile.destinations), key=len)
+        if len(anchors) == 1:
+            return 0
+        # Board entries encode fetch time as expiry minus 72 hours.
+        cutoff = monotonic() + (72 - 3) * 3600
+        costs = [
+            sum(
+                not (entry := self._cache.get(("board", sid, day))) or entry[0] <= cutoff
+                for sid in anchors
+            )
+            for day in days
+        ]
+        return sum(costs[1:]) if sum(costs) <= remaining else 0
 
     def metrics(self):
         self._trim()
@@ -483,6 +503,11 @@ class TimetableClient:
             "excluded": sum(exclusions.values()),
             "exclusion_reasons": exclusions,
             "failed_attempts": sum(scan.failures.values()),
+            "board_total": min(len(a), len(b)),
+            "board_unverified": len(scan.board_errors),
+            "board_budget_exhausted": sum(
+                "budget exhausted" in error for error in scan.board_errors.values()
+            ),
             "board_errors": scan.board_errors.copy(),
             "started_at": stamp(scan.started),
             "last_progress": stamp(scan.advanced),

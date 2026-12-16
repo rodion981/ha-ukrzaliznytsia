@@ -232,6 +232,19 @@ def test_partial_cache_replay_revokes_previously_unique_match(tmp_path):
             assert not runtime.expected_arrivals([first], moment(1))
             assert runtime.diagnostics(moment(1), "6626")["train_reasons"] == {"ambiguous_match": 1}
             assert not runtime.journal
+            wrong = replace(forecast(), origin="Інша", service_date=first.service_date)
+            feed.data = snapshot(wrong, seconds=90)
+            await runtime._merge(feed.data, moment(2))
+            report = runtime.diagnostics(moment(2), include_rejections=True)
+            (sample,) = report["route_mismatch_samples"]
+            assert sample["train_number"] == "6626"
+            assert sample["schedule"]["origin"] == "Коростень"
+            assert sample["operational"]["origin"] == "Інша"
+            assert sample["operational"]["service_date"] == first.service_date.isoformat()
+            feed.data = snapshot(forecast(), seconds=130)
+            assert not runtime.diagnostics(moment(3), include_rejections=True)[
+                "route_mismatch_samples"
+            ]
         finally:
             await hass.async_stop(force=True)
 

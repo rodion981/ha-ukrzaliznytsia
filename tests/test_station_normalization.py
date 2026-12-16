@@ -166,5 +166,10 @@ def test_generic_kyiv_heading_cannot_guess_a_platform(captured):
         generic = replace(row, stop_evidence=evidence)
         result = match_observations(replace(snapshot, observations=(generic,)), [trip], NOW)
         assert not result.observations
-        assert result.candidate_rejections["6807"][0]["reason"] == "route_mismatch"
+        sample = result.candidate_rejections["6807"][0]
+        assert sample["reason"] == "route_mismatch"
+        assert sample["service_date"] == trip.service_date.isoformat()
+        assert sample["operational"]["service_date"] == (
+            generic.service_date.isoformat() if generic.service_date else None
+        )
     assert match_observations(replace(snapshot, observations=(row,)), [trip], NOW).observations

@@ -131,6 +131,29 @@ def test_clock_and_exact_threshold(minute, chosen, available):
     assert row["stop"] == NAMES[chosen]
 
 
+def test_secondary_departure_schedules_board_refresh():
+    from custom_components.ukrzaliznytsia import sensor
+
+    c = coordinator(X)
+    before = at(10) - timedelta(seconds=2)
+    board = Mock()
+    board._departures, _ = _departure_board(c, "reverse", before)
+    row = board._departures[0]
+    assert row["boarding_station_id"] == "85"
+    assert row["boarding_options"][0]["reason"] == "insufficient_time"
+    with (
+        patch.object(sensor, "datetime", wraps=datetime) as clock,
+        patch.object(sensor, "async_call_later") as later,
+    ):
+        clock.now.return_value = before
+        sensor.DepartureBoardSensor._schedule_boundary(board)
+        later.assert_called_once_with(board.hass, 2.01, board._tick)
+    after = before + timedelta(seconds=later.call_args.args[1])
+    updated = _departure_board(c, "reverse", after)[0][0]
+    assert updated["boarding_station_id"] == "85"
+    assert updated["boarding_options"][0]["reason"] == "departed"
+
+
 def test_equal_walk_and_scheduled_mode():
     c = coordinator(X, profile=replace(P, station_walk_minutes={}))
     assert _departure_board(c, "reverse", NOW)[0][0]["boarding_station_id"] == "85"

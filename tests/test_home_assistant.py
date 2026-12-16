@@ -351,6 +351,7 @@ def test_home_assistant_profile_and_durable_changes(tmp_path):
                 return_response=True,
             )
             assert summary["relevant_rejections"] == diagnostic["relevant_rejections"]
+            assert summary["route_mismatch_samples"] == []
             assert "relevant_rejections" not in second.runtime_data.operations.diagnostics(
                 datetime.now(KYIV)
             )

@@ -191,10 +191,11 @@ class DepartureBoardSensor(ProfileEntity, SensorEntity):
         self._clear_boundary()
         now = datetime.now(UTC)
         boundaries = [
-            datetime.fromisoformat(row[field])
+            datetime.fromisoformat(option[field])
             for row in self._departures
+            for option in (row, *row.get("boarding_options", ()))
             for field in ("leave_at", "planned_departure")
-            if field in row
+            if field in option
         ]
         delay = min(
             ((point - now).total_seconds() for point in boundaries if point >= now), default=60
