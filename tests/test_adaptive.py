@@ -91,7 +91,8 @@ def test_near_boards_keep_their_share_before_train_details():
     now = source.monotonic()
     client._cache["board", "0", days[1]] = (now + 72 * 3600, ())
     client._cache["board", "1", days[1]] = (now + 68 * 3600, ())
-    assert client.near_board_reserve(profile, days, 27) == 20
+    assert client.near_board_reserve(profile, days, 27) == 0
+    assert client.near_board_reserve(profile, days, 28) == 20
     assert client.near_board_reserve(profile, days[-1:], 7) == 0
 
 
@@ -109,9 +110,10 @@ def test_wide_near_scan_verifies_boards_before_consuming_all_details():
         client = TimetableClient(session)
         profile = replace(PROFILE, origins=("1", "2"), destinations=("82", "83"))
         days = [DAY, DAY + timedelta(days=1)]
-        budget = RequestAllowance(4, "near", "north")
+        budget = RequestAllowance(5, "near", "north")
+        assert client.near_board_reserve(profile, days, 4) == 0
         with (
-            patch.object(source, "parse_board", return_value=(ROW,)),
+            patch.object(source, "parse_board", return_value=(ROW, replace(ROW, tid="29540"))),
             patch.object(source, "parse_train", return_value=ROUTE) as details,
             patch.object(source.asyncio, "sleep", new_callable=AsyncMock),
         ):
@@ -122,8 +124,8 @@ def test_wide_near_scan_verifies_boards_before_consuming_all_details():
                 assert not result.complete
                 assert "station_board_unverified" not in result.issues
                 assert client.progress(profile, day)["board_unverified"] == 0
-            details.assert_not_called()
-            assert session.get.call_count == 4
+            details.assert_called_once()
+            assert session.get.call_count == 5
             assert budget.remaining == 0
 
     asyncio.run(check())

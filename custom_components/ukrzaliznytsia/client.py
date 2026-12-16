@@ -251,7 +251,8 @@ class TimetableClient:
             )
             for day in days
         ]
-        return sum(costs[1:]) if sum(costs) <= remaining else 0
+        # A cold start also needs train details to display any departures.
+        return sum(costs[1:]) if sum(costs) < remaining else 0
 
     def metrics(self):
         self._trim()
@@ -928,6 +929,13 @@ class TimetableClient:
                 pairs = ((a, b) for a in anchors for b in sorted(opposite))
                 for start, end in islice(pairs, 2):
                     for pair in ((start, end), (end, start)):
+                        if (
+                            len(anchors) > 1
+                            and (budget := _ALLOWANCE.get())
+                            and budget.phase == "near"
+                            and budget.remaining <= 1
+                        ):
+                            break  # Keep the last request for a train, not a priority hint.
                         try:
                             _, ids = await self.direct(*pair, day)
                             scan.priority.update(ids)
