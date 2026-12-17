@@ -177,7 +177,11 @@ def _forecast(planned: datetime, delay: int, clock) -> datetime | None:
 def _match_reason(row: VezemoObservation, trip: Trip, published: datetime) -> tuple[str, bool]:
     start, end = trip.stops[0], trip.stops[-1]
     if not (
-        _terminal_matches(row.origin, start.station_name, has_time=False)
+        _terminal_matches(
+            row.origin,
+            start.station_name,
+            has_time=row.status != "cancelled" and row.planned_terminal is not None,
+        )
         and _route_terminal_matches(row, end.station_name)
     ):
         return "route_mismatch", False

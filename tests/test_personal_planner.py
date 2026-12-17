@@ -294,3 +294,33 @@ def test_arrival_tie_break_keeps_legacy_priority():
     assert (
         call(c, "all", sort="arrival")["journeys"][0]["recommended"]["boarding_station_id"] == "85"
     )
+
+
+def test_last_boarding_exact_second_and_overnight_alternative():
+    slow = train("slow", ("85", 369), ("88", 403))
+    fast = train("fast", ("85", 373), ("88", 392))
+    c = coordinator(slow, fast)
+    deadline = leave_at(P, slow.stops[0])
+    assert call(c, "next_reachable", deadline)["journeys"][0]["instance_id"] == "slow"
+    assert (
+        call(c, "next_reachable", deadline + timedelta(seconds=1))["journeys"][0]["instance_id"]
+        == "fast"
+    )
+    assert call(c, "earliest_arrival", deadline)["journeys"][0]["instance_id"] == "fast"
+    ops = object.__new__(OperationalProfile)
+    ops.feed_status = Mock(return_value="fresh")
+    cancelled = OperationalObservation(
+        "fast",
+        "6601",
+        fast.service_date,
+        ("Святошин", "Ірпінь"),
+        OperationalStatus.CANCELLED,
+        deadline,
+        deadline,
+        at(400),
+        "test",
+    )
+    ops.items = {cancelled.key: cancelled}
+    c.operations = ops
+    assert call(c, "earliest_arrival", deadline)["journeys"][0]["instance_id"] == "slow"
+    assert call(c, "next_reachable", deadline + timedelta(seconds=1))["total"] == 0

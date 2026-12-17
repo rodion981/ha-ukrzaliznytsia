@@ -235,13 +235,18 @@ class TimetableClient:
         window = min(72, max(12, ceil(width * count / cap) * 2 + 2)) if phase == "far" else 3
         return RequestAllowance(max(0, quota - spent), phase, owner, window)
 
+    def near_retry_delay(self, owner):
+        """Wait for the oldest charged near request to leave the rolling hour."""
+        stamps = [stamp for stamp, phase, pid in self._charges if phase == "near" and pid == owner]
+        if not stamps:
+            return 3600
+        return min(3600, max(60, min(stamps) + 3601 - monotonic()))
+
     def near_board_reserve(self, profile, days, remaining):
         """Protect later near boards from detail requests if the boards fit together."""
         if len(days) < 2 or not remaining:
             return 0
         anchors = min((profile.origins, profile.destinations), key=len)
-        if len(anchors) == 1:
-            return 0
         # Board entries encode fetch time as expiry minus 72 hours.
         cutoff = monotonic() + (72 - 3) * 3600
         costs = [
@@ -442,8 +447,7 @@ class TimetableClient:
             )
         return saved
 
-    def progress(self, profile, day, details=False):
-        """Summarize one dated anchor shared by both travel directions."""
+    def _scan(self, profile, day):
         a, b = profile.origins, profile.destinations
         key = (
             *sorted((tuple(sorted(a)), tuple(sorted(b))), key=len),
@@ -451,7 +455,45 @@ class TimetableClient:
             profile.reverse,
             len(a) <= len(b),
         )
-        scan = self._scans.get(key)
+        return self._scans.get(key)
+
+    def can_prepare_details(self, profile, day):
+        """Only split boards that can finish in two batches, without speculative extra rounds."""
+        scan = self._scan(profile, day)
+        return bool(
+            scan
+            and scan.completed_at is not None
+            and not scan.issues
+            and _DETAIL_BATCH < len(scan.rows) <= 2 * _DETAIL_BATCH
+        )
+
+    async def prepare_details(self, profile, day):
+        """Warm only expired editions. The next board read still validates every candidate."""
+        scan = self._scan(profile, day)
+        budget = _ALLOWANCE.get()
+        if not scan or not budget or budget.phase != "near":
+            return
+        limit = min(_DETAIL_BATCH, len(scan.rows) - _DETAIL_BATCH, budget.remaining)
+        for tid, entries in sorted(scan.rows.items()):
+            if limit <= 0 or budget.remaining <= 0:
+                break
+            row = entries[0][1]
+            version = (row.number, row.valid_from, row.valid_until, row.operating_days)
+            key = ("train", tid, version)
+            if (cached := self._cache.get(key)) and cached[0] > monotonic():
+                continue
+            token = _EDITION.set(version)
+            try:
+                await self.train(tid)
+            except TimetableError:
+                break  # Optional work must respect backoff and leave the scan unchanged.
+            finally:
+                _EDITION.reset(token)
+            limit -= 1
+
+    def progress(self, profile, day, details=False):
+        """Summarize one dated anchor shared by both travel directions."""
+        scan = self._scan(profile, day)
         if scan is None:
             return {"state": "not_scanned", "anchor_date": day.isoformat()}
         now = monotonic()
@@ -504,7 +546,7 @@ class TimetableClient:
             "excluded": sum(exclusions.values()),
             "exclusion_reasons": exclusions,
             "failed_attempts": sum(scan.failures.values()),
-            "board_total": min(len(a), len(b)),
+            "board_total": min(len(profile.origins), len(profile.destinations)),
             "board_unverified": len(scan.board_errors),
             "board_budget_exhausted": sum(
                 "budget exhausted" in error for error in scan.board_errors.values()

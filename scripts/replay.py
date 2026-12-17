@@ -73,6 +73,8 @@ async def simulate(case, stations, horizon):
 
     def board(html, sid, day):
         count = 8 if sid == "88" else 72
+        if case == "uz24" and sid == "1":
+            count = 52
         if case == "budget":
             count = 136
         return tuple(

@@ -650,6 +650,32 @@ class ProfileCoordinator(DataUpdateCoordinator[dict[date, str]]):
             )
             with request_budget(near_budget, reserve=reserve):
                 await read_anchor(day)
+        # Stagger large, previously verified boards across two rolling quotas.
+        # Warming does not advance checked, change coverage or publish new trips.
+        prepare_in = []
+        if adaptive and base >= 6 * 3600:
+            # Leave one board round and at least one detail for imminent work.
+            reserve = min(
+                near_budget.remaining,
+                len(near) * min(len(self.profile.origins), len(self.profile.destinations)) + 1,
+            )
+            for day in sorted(near):
+                if (
+                    day not in checked
+                    or day in deferred
+                    or not self.client.can_prepare_details(self.profile, day)
+                ):
+                    continue
+                until_due = checked[day] + base - now.timestamp()
+                if until_due > 3600:
+                    prepare_in.append(until_due - 3600)
+                elif 53 * 60 < until_due and not deferred and near_budget.remaining > reserve:
+                    with request_budget(near_budget, reserve=reserve):
+                        await self.client.prepare_details(self.profile, day)
+                    # A cold scan's first batch can still be cached at the first wake-up.
+                    if until_due > 58 * 60 and near_budget.remaining > reserve:
+                        prepare_in.append(until_due - 58 * 60)
+
         with request_budget(share("far", 10)):
             for day in distant:
                 await read_anchor(day)
@@ -794,8 +820,12 @@ class ProfileCoordinator(DataUpdateCoordinator[dict[date, str]]):
         if adaptive:
             midnight = datetime.combine(today + timedelta(days=1), time.min, KYIV)
             delay = min(base, max(60, midnight.timestamp() - now.timestamp() + 5))
+            if prepare_in:
+                delay = min(delay, max(60, min(prepare_in)))
             if disputed or len(far) > len(distant) or deferred:
                 delay = min(delay, 3600)
+            if any("request_budget_exceeded" in deferred.get(d, ()) for d in near):
+                delay = min(delay, self.client.near_retry_delay(self.profile.profile_id))
             for day in checked:
                 remaining = checked[day] + lifetime(day) - now.timestamp()
                 if remaining > 0:

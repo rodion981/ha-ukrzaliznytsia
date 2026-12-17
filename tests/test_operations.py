@@ -236,6 +236,13 @@ def test_partial_cache_replay_revokes_previously_unique_match(tmp_path):
             feed.data = snapshot(wrong, seconds=90)
             await runtime._merge(feed.data, moment(2))
             report = runtime.diagnostics(moment(2), include_rejections=True)
+            assert report["forecast_ttl_seconds"] == 2700
+            assert report["publication_age_seconds"] == int(
+                (moment(2) - feed.data.published_at).total_seconds()
+            )
+            assert report["publication_age_at_fetch_seconds"] == int(
+                (feed.data.received_at - feed.data.published_at).total_seconds()
+            )
             (sample,) = report["route_mismatch_samples"]
             assert sample["train_number"] == "6626"
             assert sample["schedule"]["origin"] == "Коростень"

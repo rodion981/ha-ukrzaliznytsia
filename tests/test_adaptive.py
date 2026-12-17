@@ -15,6 +15,7 @@ from custom_components.ukrzaliznytsia.client import (
     TimetableClient,
     request_budget,
 )
+from custom_components.ukrzaliznytsia.coordinator import ProfileCoordinator
 from custom_components.ukrzaliznytsia.model import Profile
 from custom_components.ukrzaliznytsia.source_parser import BoardRow, Call, Train
 from scripts.replay import simulate
@@ -82,7 +83,7 @@ def test_near_boards_keep_their_share_before_train_details():
     budget = RequestAllowance(32, "near")
     reserve = client.near_board_reserve(profile, days, budget.remaining)
     assert reserve == 21
-    assert client.near_board_reserve(PROFILE, days, 32) == 0
+    assert client.near_board_reserve(PROFILE, days, 32) == 3
     with request_budget(budget, reserve=reserve):
         assert budget.remaining == 11  # seven boards and at most four other requests
         budget.remaining -= 11
@@ -277,3 +278,70 @@ def test_multiple_waiters_can_recover_from_other_phase_limit():
         client.session.get.assert_called_once()
 
     asyncio.run(check())
+
+
+def test_large_board_preparation_uses_only_spare_quota_and_rechecks_all_rows():
+    async def check():
+        client = TimetableClient(Mock())
+        rows = tuple(replace(ROW, tid=str(i), number="6601") for i in range(52))
+        client.board = AsyncMock(return_value=rows)
+        client.direct = AsyncMock(return_value=(0, frozenset()))
+        calls = []
+
+        async def train(tid):
+            async def load():
+                budget = source._ALLOWANCE.get()
+                if budget:
+                    if not budget.remaining:
+                        raise RequestBudgetExhausted()
+                    budget.remaining -= 1
+                calls.append(tid)
+                return replace(ROUTE, tid=tid, number="6601")
+
+            return await client._cached(("train", tid, source._EDITION.get()), 21600, load)
+
+        client.train = train
+        with patch.object(source, "monotonic", return_value=10000) as clock:
+            assert not (await client.schedule(PROFILE, DAY)).complete
+            clock.return_value += 3600
+            assert (await client.schedule(PROFILE, DAY)).complete
+            assert client.can_prepare_details(PROFILE, DAY)
+            scan = client._scan(PROFILE, DAY)
+            verified = scan.verified
+            clock.return_value += 21600 - 58 * 60
+            budget = RequestAllowance(32, "near", "north")
+            with request_budget(budget, reserve=5):
+                await client.prepare_details(PROFILE, DAY)
+            assert len(calls) == 52 + 24 and budget.remaining == 8
+            assert scan.verified == verified and len(scan.resolved) == 52
+            clock.return_value += 58 * 60
+            with request_budget(RequestAllowance(32, "near", "north")):
+                assert (await client.schedule(PROFILE, DAY)).complete
+            assert len(calls) == 104 and scan.verified > verified
+            assert client.board.await_count == 3
+
+    asyncio.run(check())
+
+
+def test_near_retry_uses_own_rolling_quota():
+    client = TimetableClient(Mock())
+    client._charges.extend([(30, "near", "other"), (100, "near", "north"), (3500, "near", "north")])
+    with patch.object(source, "monotonic", return_value=3570):
+        assert client.near_retry_delay("north") == 131
+        assert client.near_retry_delay("none") == 3600
+
+
+def test_two_profiles_recheck_52_candidates_without_reopening_completed_scans():
+    refresh = ProfileCoordinator._async_update_data
+    checks = []
+
+    async def observe(coordinator):
+        result = await refresh(coordinator)
+        if tuple(coordinator.profile.origins) == ("1",):
+            checks.append(bool(coordinator.deferred))
+        return result
+
+    with patch.object(ProfileCoordinator, "_async_update_data", observe):
+        result = asyncio.run(simulate("uz24", ["88", "1"], 3))
+    assert checks[0] and len(checks) >= 4 and not any(checks[1:])
+    assert result[-3] == 0 and result[-1] <= 90

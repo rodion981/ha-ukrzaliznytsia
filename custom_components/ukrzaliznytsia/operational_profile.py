@@ -410,6 +410,15 @@ class OperationalProfile:
             "last_match": self._matched_at.isoformat() if self._matched_at else None,
             "source_published_at": snapshot.published_at.isoformat() if snapshot else None,
             "operational_feed_status": self.feed_status(now),
+            "publication_age_seconds": int((now - snapshot.published_at).total_seconds())
+            if snapshot
+            else None,
+            "publication_age_at_fetch_seconds": int(
+                (snapshot.received_at - snapshot.published_at).total_seconds()
+            )
+            if snapshot
+            else None,
+            "forecast_ttl_seconds": int(FORECAST_TTL.total_seconds()),
             "ambiguous_matches": self.ambiguous,
             "unmatched_observations": self.unmatched,
             "rejection_reasons": result.reasons if result else {},
