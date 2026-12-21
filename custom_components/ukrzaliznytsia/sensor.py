@@ -240,6 +240,10 @@ class DepartureBoardSensor(ProfileEntity, SensorEntity):
 class TimetableSensor(ProfileEntity, SensorEntity):
     _unrecorded_attributes = frozenset(
         {
+            "publication_age_seconds",
+            "publication_age_at_fetch_seconds",
+            "poll_interval_seconds",
+            "poll_reason",
             "rejection_reasons",
             "last_match",
             "source_published_at",

@@ -426,12 +426,36 @@ class OperationalProfile:
         if isinstance(self.feed, OperationalFeed):
             summary.update(self.feed.request_diagnostics())
         if include_rejections:
+            if not self._writable:
+                freshness = "storage_unavailable"
+            elif not self.feed.last_update_success:
+                freshness = "fetch_failed"
+            elif not snapshot:
+                freshness = "waiting_for_source"
+            elif snapshot.received_at - snapshot.published_at > FORECAST_TTL:
+                freshness = "already_stale_at_fetch"
+            elif now - snapshot.published_at > FORECAST_TTL:
+                freshness = "expired_between_polls"
+            else:
+                freshness = "fresh"
+            summary["freshness_reason"] = freshness
+            summary["forecast_expires_at"] = (
+                (snapshot.published_at + FORECAST_TTL).isoformat() if snapshot else None
+            )
             # Retain one example per train in the action response only. A later
             # drill-down can otherwise see a different publication.
             samples = summary["route_mismatch_samples"] = []
             if result and state == "matched":
                 for num, candidates in result.candidate_rejections.items():
-                    for candidate in candidates:
+                    target = snapshot.published_at.astimezone(KYIV).date().isoformat()
+                    for candidate in sorted(
+                        candidates,
+                        key=lambda c: (
+                            c["service_date"] != (c["operational"]["service_date"] or target),
+                            not c["terminal_time_matches"],
+                            not c["ordered_stops_in_schedule"],
+                        ),
+                    ):
                         if candidate["reason"] == "route_mismatch":
                             samples.append({"train_number": num, **candidate})
                             break

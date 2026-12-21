@@ -256,8 +256,13 @@ class TimetableClient:
             )
             for day in days
         ]
-        # A cold start also needs train details to display any departures.
-        return sum(costs[1:]) if sum(costs) < remaining else 0
+        if sum(costs) < remaining:
+            return sum(costs[1:])
+        # Preserve cold-start progress, but protect later boards on refresh even
+        # when the available quota cannot cover every board in this round.
+        if any((scan := self._scan(profile, day)) and scan.verified is not None for day in days):
+            return min(sum(costs[1:]), max(0, remaining - costs[0]))
+        return 0
 
     def metrics(self):
         self._trim()

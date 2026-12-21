@@ -1,15 +1,15 @@
-# Personal journey planner · 0.4.0-alpha.3
+# Personal journey planner · 0.4.0-beta.1
 
-Back up HA, install the prerelease via HACS and restart. Keep existing entries. In **Configure**, select the boarding policy and one common buffer. Set a station time in the station menu by clearing the default checkbox. Check it again to reset. Both directions use the same station IDs. Use **Developer tools → Template** with [the generator](examples/journeys.jinja) to produce actions for all profiles. Run one block at a time. To roll back, reinstall v0.4.0-alpha.2 and restart. Restore the backup if necessary.
+Back up HA, install the prerelease via HACS and restart. Keep existing entries. In **Configure**, select the boarding policy and one common buffer. Set a station time in the station menu by clearing the default checkbox. Check it again to reset. Both directions use the same station IDs. Use **Developer tools → Template** with [the generator](examples/journeys.jinja) to produce actions for all profiles. Run one block at a time. To roll back, reinstall v0.4.0-alpha.3 and restart. Restore the backup if necessary.
 
 ## Практична перевірка
 
-1. Перед оновленням збережіть резервну копію HA, список entity_id, обидві діагностики й останні ID подій для кожного профілю. У HACS виберіть іншу версію, увімкніть показ попередніх випусків, виберіть `v0.4.0-alpha.3` і перезапустіть HA. Для ручного встановлення замініть каталог компонента повністю. Збережіть обидва записи інтеграції.
+1. Перед оновленням збережіть резервну копію HA, список entity_id, обидві діагностики й останні ID подій для кожного профілю. У HACS виберіть іншу версію, увімкніть показ попередніх випусків, виберіть `v0.4.0-beta.1` і перезапустіть HA. Для ручного встановлення замініть каталог компонента повністю. Збережіть обидва записи інтеграції.
 2. У **Налаштування → Пристрої та служби → Укрзалізниця → Налаштувати → Змінити параметри** виберіть `reachable_first`, задайте один загальний запас. У меню **Час до станцій** виберіть ID, зніміть **Використати загальний час**, введіть хвилини й збережіть. Повторіть для потрібних станцій. Позначте прапорець для скидання. Нуль є окремим значенням. До першого завантаження назва може відображатися як ID.
 3. У **Інструменти розробника → Шаблон** вставте [Jinja](examples/journeys.jinja). Скопіюйте один отриманий блок без роздільників у **Дії → YAML**. Для профілю без зворотного напрямку пропустіть reverse. Якщо оперативний моніторинг вимкнено, пропустіть його діагностику.
-4. Одразу та через 24, 48 і 72 години порівняйте для обох профілів `days`, `anchors`, `deferred_tasks`, `shared`, `next_cycle`, оперативну діагностику та журнали `get_schedule_changes`, `get_operational_changes`. Запишіть час перезапусків, випадки partial/stale, повтори instance_id, зниклі чи нові entity_id. Зміна часу сама по собі не повинна спричиняти HTTP-запитів або подій розкладу. Фонова синхронізація може збігтися з редагуванням.
+4. Одразу та щодоби протягом семи діб порівняйте для обох профілів `days`, `anchors`, `deferred_tasks`, `shared`, `next_cycle`, оперативну діагностику та журнали `get_schedule_changes`, `get_operational_changes`. Запишіть час перезапусків, випадки partial/stale, повтори instance_id, зниклі чи нові entity_id. Зміна часу сама по собі не повинна спричиняти HTTP-запитів або подій розкладу. Фонова синхронізація може збігтися з редагуванням.
 5. Збережіть три відповіді для однієї хвилини й фото табло до та після leave_at. На межі вихід ще можливий. Потім має вибиратися наступна досяжна посадка того ж рейсу. Якщо жодної немає, табло зберігає плановий рядок, який картка може приховати. Перевірте перехід через північ і пробне скидання одного значення.
-6. Для відкату встановіть `v0.4.0-alpha.2` тим самим способом, перезапустіть HA, звірте профілі й журнали. За потреби відновіть резервну копію. Видалення запису інтеграції видаляє його сховище.
+6. Для відкату встановіть `v0.4.0-alpha.3` тим самим способом, перезапустіть HA, звірте профілі й журнали. За потреби відновіть резервну копію. Видалення запису інтеграції видаляє його сховище.
 
 ## YAML
 
@@ -93,7 +93,7 @@ One row per physical `instance_id`. Train numbers may repeat. Match selections b
 
 For a future card, switch boarding by sequence and replace the entire displayed set of arrivals. Retain the train if any boarding remains available. Show each live arrival and its delay beside the corresponding planned arrival. Never use arrival delay to shift departure or extend leave_at. Cancelled trains remain on scheduled boards but are excluded from reachable searches.
 
-With [M3 Cards 2.18.0](https://github.com/j0sp0r/m3-cards/releases/tag/v2.18.0), use `reachable_first`, leave card walking_time unset and set `hide_unreachable: true`. Primary stop, boarding_station, planned_departure, walking_time and arrival_options describe one boarding. Use `show_hero: false` for station and ETA notes in the list. A custom card name can replace the hero station. Native alternative selection and per-arrival delay rendering require future card support. The board refreshes locally and excludes departures from Recorder. No new polling or entities.
+With [M3 Cards 2.18.0](https://github.com/j0sp0r/m3-cards/releases/tag/v2.18.0), use `reachable_first`, leave card walking_time unset and set `hide_unreachable: true`. Primary stop, boarding_station, planned_departure, walking_time and arrival_options describe one boarding. Use `show_hero: false` for station and ETA notes in the list. A custom card name can replace the hero station. Native alternative selection and per-arrival delay rendering require future card support. The board refreshes locally and excludes departures from Recorder. The card itself does not poll the timetable.
 
 ## Validation scope
 

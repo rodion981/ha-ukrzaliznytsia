@@ -125,7 +125,33 @@ def _route_evidence(names, planned_arrival):
 
 def _rejected_candidate(trip, row, reason, partial):
     first, last = trip.stops[0], trip.stops[-1]
+    # These observations describe the rejection only. Never infer a reroute.
+    origin = _station(row.origin)
+    destination = _station(row.destination)
+    changed = [
+        name
+        for name, actual, scheduled in (
+            ("origin", origin, first.station_name),
+            ("destination", destination, last.station_name),
+        )
+        if actual != _station(scheduled)
+    ]
     return {
+        "different_endpoints": changed,
+        "terminal_time_matches": bool(
+            last.arrival
+            and row.planned_terminal
+            and last.arrival.astimezone(KYIV).time() == row.planned_terminal
+        ),
+        "ordered_stops_in_schedule": any(
+            origin
+            and destination
+            and origin == _station(stop.station_name)
+            and any(destination == _station(end.station_name) for end in trip.stops[i + 1 :])
+            for i, stop in enumerate(trip.stops[:-1])
+        )
+        if reason == "route_mismatch"
+        else None,
         "instance_id": trip.instance_id,
         "source_trip_id": trip.source_trip_id,
         "service_date": trip.service_date.isoformat(),

@@ -15,7 +15,7 @@ from custom_components.ukrzaliznytsia.client import (
     TimetableClient,
     request_budget,
 )
-from custom_components.ukrzaliznytsia.coordinator import ProfileCoordinator
+from custom_components.ukrzaliznytsia.coordinator import ProfileCoordinator, _midnight_reserve
 from custom_components.ukrzaliznytsia.model import Profile
 from custom_components.ukrzaliznytsia.source_parser import BoardRow, Call, Train
 from scripts.replay import simulate
@@ -130,6 +130,17 @@ def test_wide_near_scan_verifies_boards_before_consuming_all_details():
             assert budget.remaining == 0
 
     asyncio.run(check())
+
+
+def test_partial_near_reserve_after_verified_scan():
+    client = TimetableClient(Mock())
+    profile = replace(PROFILE, origins=("1", "2"), destinations=("82", "83"))
+    days = [DAY + timedelta(days=i) for i in range(3)]
+    assert client.near_board_reserve(profile, days, 5) == 0
+    key = (("1", "2"), ("82", "83"), days[1], True, True)
+    client._scans[key] = source.CandidateScan(rows={}, verified=source.monotonic())
+    assert client.near_board_reserve(profile, days, 5) == 3
+    assert client.near_board_reserve(profile, days, 2) == 0
 
 
 def test_cross_phase_board_ttl_and_empty_owner():
@@ -345,3 +356,13 @@ def test_two_profiles_recheck_52_candidates_without_reopening_completed_scans():
         result = asyncio.run(simulate("uz24", ["88", "1"], 3))
     assert checks[0] and len(checks) >= 4 and not any(checks[1:])
     assert result[-3] == 0 and result[-1] <= 90
+
+
+def test_midnight_reserve_keeps_a_full_board_round_and_one_detail():
+    now = source.datetime.combine(DAY, time(23, 55), source.KYIV)
+    assert _midnight_reserve(now, PROFILE, 4, 6) == 1
+    assert _midnight_reserve(now, PROFILE, 4, 5) == 0
+    assert _midnight_reserve(now + timedelta(minutes=5), PROFILE, 4, 32) == 0
+    wide = replace(PROFILE, origins=("1", "2"), destinations=("82", "83"))
+    assert _midnight_reserve(now, wide, 4, 11) == 2
+    assert _midnight_reserve(now, wide, 4, 10) == 0

@@ -13,13 +13,14 @@ from homeassistant.helpers.aiohttp_client import async_create_clientsession
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .client import _retry_after
-from .operations import VEZEMO_URL
+from .operations import FORECAST_TTL, VEZEMO_URL
 from .source_parser import TimetableError
 from .vezemo import VezemoSnapshot, parse_vezemo
 
 _LOGGER = logging.getLogger(__name__)
 _ACTIVE = timedelta(minutes=30)
 _IDLE = timedelta(hours=1)
+_MIN_ACTIVE = timedelta(minutes=15)
 _MAX_BYTES = 2_000_000
 
 
@@ -49,6 +50,8 @@ class OperationalFeed(DataUpdateCoordinator[VezemoSnapshot]):
         self.response_size_bytes: int | None = None
         self.response_size_complete = False
         self.fetch_state = "idle"
+        self.poll_reason = "initial"
+        self._last_publication: datetime | None = None
 
     @callback
     def _detach(self, _event):
@@ -64,6 +67,7 @@ class OperationalFeed(DataUpdateCoordinator[VezemoSnapshot]):
         self.update_interval = timedelta(seconds=seconds)
         self.last_error = reason
         self.fetch_state = "failed"
+        self.poll_reason = "backoff"
         # HA logs the first failure and recovery itself. Log new HTTP attempts during an outage too.
         if not self.last_update_success:
             _LOGGER.warning("Operational feed attempt failed: %s", reason)
@@ -79,6 +83,8 @@ class OperationalFeed(DataUpdateCoordinator[VezemoSnapshot]):
             "response_size_bytes": self.response_size_bytes,
             "response_size_complete": self.response_size_complete,
             "fetch_state": self.fetch_state,
+            "poll_reason": self.poll_reason,
+            "poll_interval_seconds": self.update_interval.total_seconds(),
         }
 
     async def _async_update_data(self) -> VezemoSnapshot:
@@ -149,6 +155,19 @@ class OperationalFeed(DataUpdateCoordinator[VezemoSnapshot]):
         self.last_error = None
         self.next_retry_at = None
         self.fetch_state = "success"
-        self.update_interval = _ACTIVE if result.observations else _IDLE
+        remaining = result.published_at + FORECAST_TTL - received
+        if not result.observations:
+            self.update_interval, self.poll_reason = _IDLE, "idle"
+        elif remaining < timedelta(0):
+            self.update_interval, self.poll_reason = _ACTIVE, "stale"
+        elif self._last_publication is not None and result.published_at <= self._last_publication:
+            self.update_interval, self.poll_reason = _ACTIVE, "unchanged"
+        else:
+            self.update_interval = max(
+                _MIN_ACTIVE, min(_ACTIVE, timedelta(seconds=int(remaining.total_seconds() / 2)))
+            )
+            self.poll_reason = "fresh"
+        if self._last_publication is None or result.published_at > self._last_publication:
+            self._last_publication = result.published_at
         self._not_before = monotonic() + self.update_interval.total_seconds()
         return result

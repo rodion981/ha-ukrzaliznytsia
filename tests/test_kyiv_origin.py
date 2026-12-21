@@ -80,3 +80,15 @@ def test_distinct_endpoints_stay_distinct_even_at_the_same_time(start, end, orig
     trip = replace(trip, stops=(trip.stops[0], replace(trip.stops[1], station_name=end)))
     row = replace(make_row(), origin=origin, destination=destination)
     assert not match(row, [trip]).observations
+
+
+def test_shortened_route_diagnostics_are_not_a_forecast():
+    trip = make_trip("Борщагівка")
+    middle = StopTime("85", 2, NOW, NOW, station_name="Святошин")
+    trip = replace(trip, stops=(trip.stops[0], middle, replace(trip.stops[1], sequence=3)))
+    result = match(replace(make_row(), origin="Святошин"), [trip])
+    assert not result.observations
+    evidence = result.candidate_rejections["6001"][0]
+    assert evidence["different_endpoints"] == ["origin"]
+    assert evidence["terminal_time_matches"]
+    assert evidence["ordered_stops_in_schedule"]

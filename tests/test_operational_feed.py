@@ -57,7 +57,7 @@ def test_shared_lock_and_cached_response_avoid_duplicate_requests(tmp_path):
         assert session.get.call_count == 1
         assert session.get.call_args.kwargs["allow_redirects"] is False
         assert feed.last_success is not None
-        assert feed.update_interval == timedelta(minutes=30)
+        assert timedelta(minutes=15) <= feed.update_interval <= timedelta(minutes=22, seconds=30)
         await hass.async_stop(force=True)
 
     asyncio.run(run())
@@ -73,6 +73,7 @@ def test_rate_limits_and_denied_access_delay_retries(tmp_path, status, headers, 
         with patch("custom_components.ukrzaliznytsia.operational_feed.monotonic", return_value=100):
             with pytest.raises(UpdateFailed, match=f"HTTP {status}"):
                 await feed._async_update_data()
+            assert feed.poll_reason == "backoff"
             assert feed._not_before == 100 + minimum
             assert feed.update_interval == timedelta(seconds=minimum)
             with pytest.raises(UpdateFailed, match="deferred"):
@@ -166,6 +167,47 @@ def test_decoded_size_limit_and_http_failure_diagnostics(tmp_path):
             assert state["response_size_complete"] is False
             assert state["last_http_status"] == 200
             assert state["last_attempt"] is not None
+        finally:
+            await hass.async_stop(force=True)
+
+    asyncio.run(run())
+
+
+def test_adaptive_intervals_for_fresh_unchanged_and_stale_publications(tmp_path):
+    async def run():
+        hass, feed, _ = make_feed(tmp_path, Response(200))
+        now = datetime.now(UTC)
+        observation = VezemoObservation("6626", None, "A", "B", "delayed")
+        snapshot = VezemoSnapshot(now - timedelta(minutes=20), now, (observation,))
+        try:
+            with patch(
+                "custom_components.ukrzaliznytsia.operational_feed.parse_vezemo",
+                return_value=snapshot,
+            ):
+                await feed._async_update_data()
+                assert feed.update_interval == timedelta(minutes=15)
+                assert feed.request_diagnostics()["poll_reason"] == "fresh"
+                feed._not_before = 0
+                await feed._async_update_data()
+                assert feed.update_interval == timedelta(minutes=30)
+                assert feed.request_diagnostics()["poll_reason"] == "unchanged"
+                feed._not_before = 0
+                stale = VezemoSnapshot(now - timedelta(hours=1), now, (observation,))
+                with patch(
+                    "custom_components.ukrzaliznytsia.operational_feed.parse_vezemo",
+                    return_value=stale,
+                ):
+                    await feed._async_update_data()
+                assert feed.update_interval == timedelta(minutes=30)
+                assert feed.request_diagnostics()["poll_reason"] == "stale"
+                feed._not_before = 0
+                with patch(
+                    "custom_components.ukrzaliznytsia.operational_feed.parse_vezemo",
+                    return_value=VezemoSnapshot(now, now, ()),
+                ):
+                    await feed._async_update_data()
+                    assert feed.update_interval == timedelta(hours=1)
+                    assert feed.poll_reason == "idle"
         finally:
             await hass.async_stop(force=True)
 

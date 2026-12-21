@@ -30,6 +30,14 @@ async def _stage_only(_journal: dict) -> None:
     """Scope observations are persisted together with their timetable at commit."""
 
 
+def _midnight_reserve(now: datetime, profile: Profile, queue_size: int, remaining: int) -> int:
+    """Leave room for the incoming date only when a full current round still fits."""
+    if now.hour != 23 or not queue_size:
+        return 0
+    width = min(len(profile.origins), len(profile.destinations))
+    return width if remaining > width * (queue_size + 1) else 0
+
+
 def _record_keys(trips: list[Trip], baseline: dict) -> list[str]:
     """Reuse known instances before inferring an unambiguous numbered revision."""
     numbers = Counter(trip.number for trip in trips)
@@ -640,15 +648,20 @@ class ProfileCoordinator(DataUpdateCoordinator[dict[date, str]]):
             return RequestAllowance(limit, phase)
 
         near_budget = share("near", 64)
+        midnight_reserve = (
+            _midnight_reserve(now, self.profile, len(near_queue), near_budget.remaining)
+            if adaptive and today in cache
+            else 0
+        )
         for index, day in enumerate(near_queue):
             reserve = (
                 self.client.near_board_reserve(
-                    self.profile, near_queue[index:], near_budget.remaining
+                    self.profile, near_queue[index:], near_budget.remaining - midnight_reserve
                 )
                 if adaptive
                 else 0
             )
-            with request_budget(near_budget, reserve=reserve):
+            with request_budget(near_budget, reserve=reserve + midnight_reserve):
                 await read_anchor(day)
         # Stagger large, previously verified boards across two rolling quotas.
         # Warming does not advance checked, change coverage or publish new trips.

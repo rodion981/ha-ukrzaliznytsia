@@ -237,6 +237,23 @@ def test_partial_cache_replay_revokes_previously_unique_match(tmp_path):
             await runtime._merge(feed.data, moment(2))
             report = runtime.diagnostics(moment(2), include_rejections=True)
             assert report["forecast_ttl_seconds"] == 2700
+            assert report["freshness_reason"] == "fresh"
+            assert (
+                runtime.diagnostics(moment(46), include_rejections=True)["freshness_reason"]
+                == "expired_between_polls"
+            )
+            feed.data = snapshot(wrong, seconds=2800)
+            assert (
+                runtime.diagnostics(moment(48), include_rejections=True)["freshness_reason"]
+                == "already_stale_at_fetch"
+            )
+            feed.last_update_success = False
+            assert (
+                runtime.diagnostics(moment(48), include_rejections=True)["freshness_reason"]
+                == "fetch_failed"
+            )
+            feed.last_update_success = True
+            feed.data = snapshot(wrong, seconds=90)
             assert report["publication_age_seconds"] == int(
                 (moment(2) - feed.data.published_at).total_seconds()
             )
@@ -247,6 +264,8 @@ def test_partial_cache_replay_revokes_previously_unique_match(tmp_path):
             assert sample["train_number"] == "6626"
             assert sample["schedule"]["origin"] == "Коростень"
             assert sample["operational"]["origin"] == "Інша"
+            assert sample["different_endpoints"] == ["origin"]
+            assert sample["ordered_stops_in_schedule"] is False
             assert sample["operational"]["service_date"] == first.service_date.isoformat()
             feed.data = snapshot(forecast(), seconds=130)
             assert not runtime.diagnostics(moment(3), include_rejections=True)[
